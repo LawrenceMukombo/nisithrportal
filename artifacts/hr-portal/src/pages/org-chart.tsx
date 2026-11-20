@@ -39,6 +39,10 @@ import {
   CornerDownRight,
   GitCommit,
   Split,
+  ArrowUp,
+  ArrowDown,
+  EyeOff,
+  Settings2,
 } from "lucide-react";
 import { AppLayout } from "@/layouts/app-layout";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -103,6 +107,10 @@ export interface OrgChartDepartment {
   id: number;
   name: string;
   code: string;
+  status?: string;
+  description?: string | null;
+  leadEmployeeId?: number | null;
+  parentDepartmentId?: number | null;
   headcount: number;
   positionsCount: number;
   lead: { id: number; name: string; email: string } | null;
@@ -119,12 +127,26 @@ export interface OrgChartDepartment {
   positions: OrgChartPosition[];
 }
 
+export interface DivisionConfigItem {
+  id: number;
+  name: string;
+  code: string;
+  status: string;
+  description: string | null;
+  leadEmployeeId: number | null;
+  leadName: string | null;
+  parentDepartmentId: number | null;
+  headcount: number;
+  positionsCount: number;
+}
+
 export interface OrgChartData {
   agency: {
     id: number;
     name: string;
     totalHeadcount: number;
     totalDepartments: number;
+    totalDivisions?: number;
     totalPositions: number;
     totalFilledPositions: number;
     totalVacancies: number;
@@ -139,6 +161,8 @@ export interface OrgChartData {
     headcount: number;
   };
   departments: OrgChartDepartment[];
+  divisions?: OrgChartDepartment[];
+  allDivisions?: DivisionConfigItem[];
   allActiveStaff?: Array<{
     id: number;
     name: string;
@@ -563,10 +587,21 @@ export default function OrgChartPage() {
   const [ceoGradeLevel, setCeoGradeLevel] = useState("Grade 20");
   const [ceoEmployeeId, setCeoEmployeeId] = useState<string>("custom");
 
-  // Add Department Modal
+  // Add Division Modal
   const [isAddDeptOpen, setIsAddDeptOpen] = useState(false);
   const [newDeptName, setNewDeptName] = useState("");
   const [newDeptCode, setNewDeptCode] = useState("");
+  const [newDeptDescription, setNewDeptDescription] = useState("");
+  const [newDeptLeadId, setNewDeptLeadId] = useState<string>("none");
+
+  // Manage & Edit Divisions Studio Modal
+  const [isManageDivisionsOpen, setIsManageDivisionsOpen] = useState(false);
+  const [editingDivisionId, setEditingDivisionId] = useState<number | null>(null);
+  const [editDivName, setEditDivName] = useState("");
+  const [editDivCode, setEditDivCode] = useState("");
+  const [editDivDescription, setEditDivDescription] = useState("");
+  const [editDivLeadId, setEditDivLeadId] = useState<string>("none");
+  const [editDivStatus, setEditDivStatus] = useState<"active" | "inactive">("active");
 
   // Add Position Modal
   const [isAddPosOpen, setIsAddPosOpen] = useState(false);
@@ -925,7 +960,7 @@ export default function OrgChartPage() {
   });
 
   const createDepartmentMutation = useMutation({
-    mutationFn: async (payload: { name: string; code?: string }) => {
+    mutationFn: async (payload: { name: string; code?: string; description?: string; leadEmployeeId?: number | null }) => {
       const res = await fetch("/api/org-chart/departments", {
         method: "POST",
         headers: { "Content-Type": "application/json", ...getAuthHeader() },
@@ -937,13 +972,16 @@ export default function OrgChartPage() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/org-chart"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/departments"] });
       toast({
         title: "Division Created",
-        description: "New organizational unit established successfully.",
+        description: "New organizational division established and available across all forms.",
       });
       setIsAddDeptOpen(false);
       setNewDeptName("");
       setNewDeptCode("");
+      setNewDeptDescription("");
+      setNewDeptLeadId("none");
     },
     onError: (err: any) => {
       toast({
@@ -953,6 +991,123 @@ export default function OrgChartPage() {
       });
     },
   });
+
+  const updateDivisionMutation = useMutation({
+    mutationFn: async (payload: {
+      id: number;
+      data: { name?: string; code?: string; description?: string; leadEmployeeId?: number | null; status?: "active" | "inactive" };
+    }) => {
+      const res = await fetch(`/api/org-chart/departments/${payload.id}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json", ...getAuthHeader() },
+        body: JSON.stringify(payload.data),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed to update division");
+      return data;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/org-chart"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/departments"] });
+      toast({
+        title: "Division Updated",
+        description: "Division settings have been saved and synchronized.",
+      });
+      setEditingDivisionId(null);
+    },
+    onError: (err: any) => {
+      toast({
+        title: "Update Failed",
+        description: err.message,
+        variant: "destructive",
+      });
+    },
+  });
+
+  const reorderDivisionsMutation = useMutation({
+    mutationFn: async (divisionOrder: number[]) => {
+      const res = await fetch("/api/org-chart/divisions/order", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json", ...getAuthHeader() },
+        body: JSON.stringify({ divisionOrder }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed to save division order");
+      return data;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/org-chart"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/departments"] });
+      toast({
+        title: "Division Order Saved",
+        description: "Updated display and dropdown order of divisions.",
+      });
+    },
+    onError: (err: any) => {
+      toast({
+        title: "Reorder Failed",
+        description: err.message,
+        variant: "destructive",
+      });
+    },
+  });
+
+  const syncDefaultDivisionsMutation = useMutation({
+    mutationFn: async (hideOthers: boolean) => {
+      const res = await fetch("/api/org-chart/divisions/sync-defaults", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...getAuthHeader() },
+        body: JSON.stringify({ hideOthers }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed to synchronize standard NISIT divisions");
+      return data;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/org-chart"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/departments"] });
+      toast({
+        title: "Standard NISIT Divisions Loaded",
+        description: "All 6 official NISIT divisions are active and ordered in the org chart & dropdowns.",
+      });
+    },
+    onError: (err: any) => {
+      toast({
+        title: "Synchronization Failed",
+        description: err.message,
+        variant: "destructive",
+      });
+    },
+  });
+
+  const handleOpenEditDivision = (div: {
+    id: number;
+    name: string;
+    code: string;
+    description?: string | null;
+    leadEmployeeId?: number | null;
+    status?: string;
+  }) => {
+    setEditingDivisionId(div.id);
+    setEditDivName(div.name);
+    setEditDivCode(div.code || "");
+    setEditDivDescription(div.description || "");
+    setEditDivLeadId(div.leadEmployeeId ? String(div.leadEmployeeId) : "none");
+    setEditDivStatus(div.status === "inactive" ? "inactive" : "active");
+    setIsManageDivisionsOpen(true);
+  };
+
+  const handleMoveDivision = (divId: number, direction: "up" | "down") => {
+    const list = data?.allDivisions ?? data?.departments ?? [];
+    const ids = list.map((d) => d.id);
+    const idx = ids.indexOf(divId);
+    if (idx === -1) return;
+    const targetIdx = direction === "up" ? idx - 1 : idx + 1;
+    if (targetIdx < 0 || targetIdx >= ids.length) return;
+    const next = [...ids];
+    [next[idx], next[targetIdx]] = [next[targetIdx], next[idx]];
+    reorderDivisionsMutation.mutate(next);
+  };
 
   useEffect(() => {
     if (data?.departments) {
@@ -1159,7 +1314,7 @@ export default function OrgChartPage() {
       },
       {
         key: "department",
-        label: "Division / Department",
+        label: "Division",
         sortable: true,
         minWidth: 200,
         sortValue: (row) => row.departmentName,
@@ -1482,6 +1637,8 @@ export default function OrgChartPage() {
     createDepartmentMutation.mutate({
       name: newDeptName.trim(),
       code: newDeptCode.trim() || undefined,
+      description: newDeptDescription.trim() || undefined,
+      leadEmployeeId: newDeptLeadId !== "none" ? Number(newDeptLeadId) : null,
     });
   };
 
@@ -1533,6 +1690,19 @@ export default function OrgChartPage() {
           <div className="flex flex-wrap items-center gap-2">
             {(isAdmin || isHR) && (
               <>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    setEditingDivisionId(null);
+                    setIsManageDivisionsOpen(true);
+                  }}
+                  className="text-xs"
+                  data-testid="button-manage-divisions"
+                >
+                  <Settings2 className="w-3.5 h-3.5 mr-1" />
+                  Manage Divisions
+                </Button>
                 <Button
                   variant="outline"
                   size="sm"
@@ -1630,7 +1800,7 @@ export default function OrgChartPage() {
                 <GitFork className="h-4 w-4" /> Org Chart Diagram
               </TabsTrigger>
               <TabsTrigger value="roster" className="flex items-center gap-2">
-                <LayoutGrid className="h-4 w-4" /> Department Rosters
+                <LayoutGrid className="h-4 w-4" /> Division Rosters
               </TabsTrigger>
               <TabsTrigger value="positions" className="flex items-center gap-2">
                 <ListOrdered className="h-4 w-4" /> All Positions Register
@@ -1841,19 +2011,33 @@ export default function OrgChartPage() {
                                 </div>
                                 <div className="flex items-center gap-1">
                                   {(isAdmin || isHR) && (
-                                    <Button
-                                      variant="ghost"
-                                      size="sm"
-                                      className="h-6 px-1.5 text-[10px] text-primary hover:bg-primary/10"
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        handleOpenAddPosition(dept.id);
-                                      }}
-                                      title="Add new position to this division"
-                                    >
-                                      <Plus className="h-3 w-3 mr-0.5" />
-                                      Position
-                                    </Button>
+                                    <>
+                                      <Button
+                                        variant="ghost"
+                                        size="sm"
+                                        className="h-6 w-6 p-0 text-muted-foreground hover:text-primary hover:bg-primary/10"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          handleOpenEditDivision(dept);
+                                        }}
+                                        title="Configure this division"
+                                      >
+                                        <Edit3 className="h-3 w-3" />
+                                      </Button>
+                                      <Button
+                                        variant="ghost"
+                                        size="sm"
+                                        className="h-6 px-1.5 text-[10px] text-primary hover:bg-primary/10"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          handleOpenAddPosition(dept.id);
+                                        }}
+                                        title="Add new position to this division"
+                                      >
+                                        <Plus className="h-3 w-3 mr-0.5" />
+                                        Position
+                                      </Button>
+                                    </>
                                   )}
                                   <Button
                                     variant="ghost"
@@ -2288,22 +2472,22 @@ export default function OrgChartPage() {
           </TabsContent>
         </Tabs>
 
-        {/* Modal: Add Department / Division */}
+        {/* Modal: Add Organizational Division */}
         <Dialog open={isAddDeptOpen} onOpenChange={setIsAddDeptOpen}>
           <DialogContent className="sm:max-w-md">
             <form onSubmit={handleAddDepartment}>
               <DialogHeader>
                 <DialogTitle>Add Organizational Division</DialogTitle>
                 <DialogDescription>
-                  Register a new statutory department or branch in the NISIT hierarchy.
+                  Register a new division in the NISIT hierarchy. It will immediately appear as a selectable Division option across the portal.
                 </DialogDescription>
               </DialogHeader>
 
               <div className="space-y-3 py-4 text-xs">
                 <div>
-                  <label className="font-semibold text-foreground block mb-1">Division / Unit Name *</label>
+                  <label className="font-semibold text-foreground block mb-1">Division Name *</label>
                   <Input
-                    placeholder="e.g. Conformity Assessment & Testing Division"
+                    placeholder="e.g. Standards Development Division"
                     value={newDeptName}
                     onChange={(e) => setNewDeptName(e.target.value)}
                     required
@@ -2312,10 +2496,34 @@ export default function OrgChartPage() {
                 <div>
                   <label className="font-semibold text-foreground block mb-1">Division Code (Optional)</label>
                   <Input
-                    placeholder="e.g. DIV-CAT"
+                    placeholder="e.g. DIV-SDD"
                     value={newDeptCode}
                     onChange={(e) => setNewDeptCode(e.target.value)}
                   />
+                </div>
+                <div>
+                  <label className="font-semibold text-foreground block mb-1">Mandate / Description (Optional)</label>
+                  <Input
+                    placeholder="e.g. National standards formulation and technical committees"
+                    value={newDeptDescription}
+                    onChange={(e) => setNewDeptDescription(e.target.value)}
+                  />
+                </div>
+                <div>
+                  <label className="font-semibold text-foreground block mb-1">Division Head (Optional)</label>
+                  <Select value={newDeptLeadId} onValueChange={setNewDeptLeadId}>
+                    <SelectTrigger>
+                      <SelectValue placeholder="Assign Division Head" />
+                    </SelectTrigger>
+                    <SelectContent className="max-h-60">
+                      <SelectItem value="none">Unassigned / Auto-detect</SelectItem>
+                      {activeStaffList.map((emp) => (
+                        <SelectItem key={emp.id} value={String(emp.id)}>
+                          {emp.name} ({emp.employeeNumber})
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
                 </div>
               </div>
 
@@ -2328,6 +2536,266 @@ export default function OrgChartPage() {
                 </Button>
               </DialogFooter>
             </form>
+          </DialogContent>
+        </Dialog>
+
+        {/* Modal: Highly Configurable Manage Divisions Studio */}
+        <Dialog open={isManageDivisionsOpen} onOpenChange={setIsManageDivisionsOpen}>
+          <DialogContent className="sm:max-w-3xl max-h-[88vh] overflow-y-auto">
+            <DialogHeader>
+              <DialogTitle className="flex items-center gap-2">
+                <Settings2 className="w-5 h-5 text-primary" />
+                Configure Organizational Divisions
+              </DialogTitle>
+              <DialogDescription>
+                Customize division names, codes, descriptions, heads, display order, and visibility. Changes apply immediately to the Org Chart and all Division dropdowns across the HR Portal.
+              </DialogDescription>
+            </DialogHeader>
+
+            <div className="space-y-4 py-2 text-xs">
+              {/* Quick Toolbar */}
+              <div className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl bg-muted/40 border border-border/70">
+                <div>
+                  <p className="font-semibold text-foreground">Standard NISIT 6-Division Baseline</p>
+                  <p className="text-[11px] text-muted-foreground">
+                    Office Of The Director General • Corporate Service • Accreditation • Certification • Standards Development • Metrology
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="h-8 text-xs"
+                    disabled={syncDefaultDivisionsMutation.isPending}
+                    onClick={() => syncDefaultDivisionsMutation.mutate(true)}
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 mr-1.5 ${syncDefaultDivisionsMutation.isPending ? "animate-spin" : ""}`} />
+                    Load 6 Standard Divisions
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    className="h-8 text-xs bg-primary"
+                    onClick={() => {
+                      setIsManageDivisionsOpen(false);
+                      setIsAddDeptOpen(true);
+                    }}
+                  >
+                    <Plus className="w-3.5 h-3.5 mr-1" />
+                    New Division
+                  </Button>
+                </div>
+              </div>
+
+              {/* Inline Edit Panel when editing a division */}
+              {editingDivisionId !== null && (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (!editDivName.trim()) return;
+                    updateDivisionMutation.mutate({
+                      id: editingDivisionId,
+                      data: {
+                        name: editDivName.trim(),
+                        code: editDivCode.trim() || undefined,
+                        description: editDivDescription.trim(),
+                        leadEmployeeId: editDivLeadId !== "none" ? Number(editDivLeadId) : null,
+                        status: editDivStatus,
+                      },
+                    });
+                  }}
+                  className="p-4 rounded-xl border-2 border-primary/40 bg-primary/5 space-y-3"
+                >
+                  <div className="flex items-center justify-between">
+                    <h4 className="font-bold text-sm text-foreground flex items-center gap-1.5">
+                      <Edit3 className="w-4 h-4 text-primary" />
+                      Edit Division Settings
+                    </h4>
+                    <Button type="button" variant="ghost" size="sm" className="h-7 text-xs" onClick={() => setEditingDivisionId(null)}>
+                      Close Editor
+                    </Button>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div className="sm:col-span-2">
+                      <label className="font-semibold block mb-1">Division Name *</label>
+                      <Input value={editDivName} onChange={(e) => setEditDivName(e.target.value)} required />
+                    </div>
+                    <div>
+                      <label className="font-semibold block mb-1">Division Code</label>
+                      <Input value={editDivCode} onChange={(e) => setEditDivCode(e.target.value)} placeholder="DIV-XXX" />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div className="sm:col-span-2">
+                      <label className="font-semibold block mb-1">Mandate / Description</label>
+                      <Input
+                        value={editDivDescription}
+                        onChange={(e) => setEditDivDescription(e.target.value)}
+                        placeholder="Core functions & statutory mandate..."
+                      />
+                    </div>
+                    <div>
+                      <label className="font-semibold block mb-1">Visibility Status</label>
+                      <Select value={editDivStatus} onValueChange={(v) => setEditDivStatus(v as "active" | "inactive")}>
+                        <SelectTrigger>
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="active">Active (Selectable)</SelectItem>
+                          <SelectItem value="inactive">Hidden (Archived)</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
+                    <div>
+                      <label className="font-semibold block mb-1">Division Head</label>
+                      <Select value={editDivLeadId} onValueChange={setEditDivLeadId}>
+                        <SelectTrigger>
+                          <SelectValue placeholder="Select Division Head" />
+                        </SelectTrigger>
+                        <SelectContent className="max-h-60">
+                          <SelectItem value="none">Unassigned / Auto-detect</SelectItem>
+                          {activeStaffList.map((emp) => (
+                            <SelectItem key={emp.id} value={String(emp.id)}>
+                              {emp.name} ({emp.employeeNumber})
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div className="flex justify-end gap-2">
+                      <Button type="button" variant="outline" size="sm" onClick={() => setEditingDivisionId(null)}>
+                        Cancel
+                      </Button>
+                      <Button type="submit" size="sm" disabled={updateDivisionMutation.isPending} className="bg-primary">
+                        <Save className="w-3.5 h-3.5 mr-1.5" />
+                        {updateDivisionMutation.isPending ? "Saving..." : "Save Division"}
+                      </Button>
+                    </div>
+                  </div>
+                </form>
+              )}
+
+              {/* Divisions List with Reorder, Edit, and Active/Hidden Toggle */}
+              <div className="space-y-2">
+                {(data?.allDivisions ?? []).map((div, index, arr) => {
+                  const isActive = div.status === "active";
+                  return (
+                    <div
+                      key={div.id}
+                      className={`flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3 rounded-xl border transition-colors ${
+                        editingDivisionId === div.id
+                          ? "border-primary bg-primary/5"
+                          : isActive
+                          ? "border-border bg-card"
+                          : "border-dashed border-border/70 bg-muted/30 opacity-75"
+                      }`}
+                    >
+                      <div className="flex items-start gap-2.5 min-w-0">
+                        <div className="flex flex-col gap-0.5 shrink-0 pt-0.5">
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            className="h-5 w-5 p-0 text-muted-foreground hover:text-foreground"
+                            disabled={index === 0 || reorderDivisionsMutation.isPending}
+                            onClick={() => handleMoveDivision(div.id, "up")}
+                            title="Move division up"
+                          >
+                            <ArrowUp className="w-3 h-3" />
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            className="h-5 w-5 p-0 text-muted-foreground hover:text-foreground"
+                            disabled={index === arr.length - 1 || reorderDivisionsMutation.isPending}
+                            onClick={() => handleMoveDivision(div.id, "down")}
+                            title="Move division down"
+                          >
+                            <ArrowDown className="w-3 h-3" />
+                          </Button>
+                        </div>
+
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="font-bold text-sm text-foreground">{div.name}</span>
+                            <Badge variant="outline" className="text-[10px] font-mono">
+                              {div.code}
+                            </Badge>
+                            <Badge
+                              variant="outline"
+                              className={`text-[10px] ${
+                                isActive
+                                  ? "border-emerald-400 text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/30"
+                                  : "border-slate-400 text-slate-600 dark:text-slate-400"
+                              }`}
+                            >
+                              {isActive ? "Active" : "Hidden"}
+                            </Badge>
+                          </div>
+                          {div.description && (
+                            <p className="text-[11px] text-muted-foreground mt-0.5 line-clamp-1">{div.description}</p>
+                          )}
+                          <p className="text-[10px] text-muted-foreground mt-0.5">
+                            {div.positionsCount} positions • {div.headcount} active staff
+                            {div.leadName ? ` • Head: ${div.leadName}` : ""}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 shrink-0 self-end sm:self-center">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          className="h-7 text-[11px] px-2"
+                          onClick={() => handleOpenEditDivision(div)}
+                        >
+                          <Edit3 className="w-3 h-3 mr-1" />
+                          Edit
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          className="h-7 text-[11px] px-2"
+                          disabled={updateDivisionMutation.isPending}
+                          onClick={() =>
+                            updateDivisionMutation.mutate({
+                              id: div.id,
+                              data: { status: isActive ? "inactive" : "active" },
+                            })
+                          }
+                          title={isActive ? "Hide from Org Chart & dropdowns (preserves data)" : "Restore to Org Chart & dropdowns"}
+                        >
+                          {isActive ? (
+                            <>
+                              <EyeOff className="w-3 h-3 mr-1 text-muted-foreground" /> Hide
+                            </>
+                          ) : (
+                            <>
+                              <Eye className="w-3 h-3 mr-1 text-emerald-600" /> Activate
+                            </>
+                          )}
+                        </Button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={() => setIsManageDivisionsOpen(false)}>
+                Done
+              </Button>
+            </DialogFooter>
           </DialogContent>
         </Dialog>
 
@@ -2519,10 +2987,10 @@ export default function OrgChartPage() {
                   </div>
 
                   <div>
-                    <label className="font-semibold text-foreground block mb-1">Division / Department *</label>
+                    <label className="font-semibold text-foreground block mb-1">Division *</label>
                     <Select value={editPosDeptId} onValueChange={setEditPosDeptId}>
                       <SelectTrigger>
-                        <SelectValue placeholder="Select Department" />
+                        <SelectValue placeholder="Select Division" />
                       </SelectTrigger>
                       <SelectContent>
                         {(data?.departments || []).map((d) => (

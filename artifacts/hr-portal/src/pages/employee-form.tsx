@@ -525,11 +525,11 @@ export default function EmployeeFormPage() {
                     name="departmentId"
                     render={({ field }) => (
                       <FormItem>
-                        <FormLabel>Department *</FormLabel>
+                        <FormLabel>Division *</FormLabel>
                         <Select onValueChange={field.onChange} value={field.value || ""}>
                           <FormControl>
                             <SelectTrigger>
-                              <SelectValue placeholder="Select Department" />
+                              <SelectValue placeholder="Select Division" />
                             </SelectTrigger>
                           </FormControl>
                           <SelectContent>

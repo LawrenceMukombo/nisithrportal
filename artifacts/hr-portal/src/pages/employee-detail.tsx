@@ -387,7 +387,7 @@ export default function EmployeeDetailPage() {
                   </CardTitle>
                 </CardHeader>
                 <CardContent className="space-y-1">
-                  <InfoRow icon={Building2} label="Department" value={deptName} />
+                  <InfoRow icon={Building2} label="Division" value={deptName} />
                   <InfoRow icon={Briefcase} label="Established Position" value={posTitle} />
                   <InfoRow icon={Award} label="Public Service Grade" value={employee.gradeLevel || "Grade 10"} />
                   <InfoRow icon={Calendar} label="Date of Appointment" value={employee.startDate ? new Date(employee.startDate).toLocaleDateString("en-PG", { day: "numeric", month: "long", year: "numeric" }) : null} />
@@ -463,7 +463,7 @@ export default function EmployeeDetailPage() {
               </CardHeader>
               <CardContent className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div className="space-y-1">
-                  <InfoRow icon={Building2} label="Department" value={deptName} />
+                  <InfoRow icon={Building2} label="Division" value={deptName} />
                   <InfoRow icon={Briefcase} label="Division" value={employee.division} />
                   <InfoRow icon={Briefcase} label="Unit" value={employee.unit} />
                   <InfoRow icon={Briefcase} label="Position Title" value={posTitle} />

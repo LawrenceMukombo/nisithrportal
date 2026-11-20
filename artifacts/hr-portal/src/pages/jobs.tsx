@@ -502,7 +502,7 @@ export default function JobsPage() {
     },
     {
       key: "department",
-      label: "Department",
+      label: "Division",
       sortable: true,
       sortValue: (j) => j.departmentId ? (deptMap[j.departmentId] ?? "") : "",
       exportValue: (j) => j.departmentId ? (deptMap[j.departmentId] ?? `Dept #${j.departmentId}`) : "—",
@@ -578,11 +578,11 @@ export default function JobsPage() {
                   value={deptFilter}
                   onValueChange={setDeptFilter}
                   options={[
-                    { value: "all", label: "All departments" },
+                    { value: "all", label: "All divisions" },
                     ...departments.map((d) => ({ value: d.id.toString(), label: d.name })),
                   ]}
-                  placeholder="Department"
-                  searchPlaceholder="Search departments…"
+                  placeholder="Division"
+                  searchPlaceholder="Search divisions…"
                   triggerClassName="w-44"
                   data-testid="select-dept-filter"
                 />

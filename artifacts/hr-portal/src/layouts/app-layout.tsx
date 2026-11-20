@@ -112,7 +112,7 @@ function useNavItems() {
   }
 
   if (canManageAgencies || isHrOfficer) {
-    items.push({ label: "Departments", href: "/departments", icon: FolderKanban });
+    items.push({ label: "Divisions", href: "/departments", icon: FolderKanban });
   }
 
   if (isAdmin || isHrOfficer || isExecutive) {

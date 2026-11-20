@@ -7,28 +7,88 @@ import { writeAuditLog } from "../lib/audit";
 
 const router: IRouter = Router();
 
+export const DEFAULT_NISIT_DIVISIONS = [
+  {
+    name: "Office Of The Director General",
+    code: "DIV-ODG",
+    description: "Executive Office, Legal, Internal Audit, Compliance & Enforcement",
+  },
+  {
+    name: "Corporate Service Division",
+    code: "DIV-CSD",
+    description: "Human Resources, Administration, Finance, IT & Business Development",
+  },
+  {
+    name: "Accreditation Division",
+    code: "DIV-ACD",
+    description: "Laboratory Accreditation, Quality Assurance & Conformity Assessment Bodies",
+  },
+  {
+    name: "Certification Division",
+    code: "DIV-CRD",
+    description: "Management Systems Certification, Product Certification & Training",
+  },
+  {
+    name: "Standards Development Division",
+    code: "DIV-SDD",
+    description: "National Standards Formulation & Technical Committees",
+  },
+  {
+    name: "Metrology Division",
+    code: "DIV-MD",
+    description: "Legal, Scientific & Industrial Metrology and Calibration Laboratories",
+  },
+] as const;
+
+function sortDivisionsByConfig<T extends { id: number; name: string; code?: string | null }>(
+  list: T[],
+  divisionOrder?: number[]
+): T[] {
+  const defaultCodeOrder = DEFAULT_NISIT_DIVISIONS.map((d) => d.code);
+  const customOrder = Array.isArray(divisionOrder) && divisionOrder.length > 0 ? divisionOrder : null;
+
+  return [...list].sort((a, b) => {
+    if (customOrder) {
+      const idxA = customOrder.indexOf(a.id);
+      const idxB = customOrder.indexOf(b.id);
+      if (idxA !== -1 && idxB !== -1) return idxA - idxB;
+      if (idxA !== -1) return -1;
+      if (idxB !== -1) return 1;
+    }
+    const defA = a.code ? defaultCodeOrder.indexOf(a.code as any) : -1;
+    const defB = b.code ? defaultCodeOrder.indexOf(b.code as any) : -1;
+    if (defA !== -1 && defB !== -1) return defA - defB;
+    if (defA !== -1) return -1;
+    if (defB !== -1) return 1;
+    return a.name.localeCompare(b.name);
+  });
+}
+
 // GET /api/org-chart - Generate full organizational hierarchy tree
 router.get("/org-chart", optionalAuth, async (req, res): Promise<void> => {
   try {
     const agencies = await db.select().from(agenciesTable).limit(1);
     const agency = agencies[0] || { id: 1, name: "National Institute of Standards & Industrial Technology (NISIT)", configuration: null };
+    const config = (agency.configuration as Record<string, any> | null) ?? {};
+    const divisionOrder: number[] | undefined = Array.isArray(config.divisionOrder) ? config.divisionOrder : undefined;
 
     const depts = await db.select().from(departmentsTable).where(eq(departmentsTable.agencyId, agency.id)).orderBy(departmentsTable.name);
-    // If no agency depts found, fallback to all depts (exclude legacy non-statutory mock departments)
-    const activeDepts = (depts.length > 0 ? depts : await db.select().from(departmentsTable).orderBy(departmentsTable.name)).filter((d) => d.code !== "DIV-ADM");
+    const allAgencyDepts = depts.length > 0 ? depts : await db.select().from(departmentsTable).orderBy(departmentsTable.name);
+    const sortedAllDepts = sortDivisionsByConfig(allAgencyDepts, divisionOrder);
+    // Active divisions shown in the org chart & dropdowns
+    const activeDepts = sortedAllDepts.filter((d) => (d.status || "active") === "active" && d.code !== "DIV-ADM");
 
     const positions = await db.select().from(positionsTable).where(eq(positionsTable.status, "active")).orderBy(positionsTable.title);
     const employees = await db.select().from(employeesTable).where(eq(employeesTable.status, "active")).orderBy(employeesTable.name);
 
-    // Group employees by department and map filled vs vacant positions
-    const deptsWithStaff = activeDepts.map((d) => {
+    const mapDivisionRecord = (d: typeof sortedAllDepts[number]) => {
       const deptEmployees = employees.filter((e) => e.departmentId === d.id);
       const deptPositions = positions.filter((p) => p.departmentId === d.id);
-      
-      const lead = deptEmployees[0] || null;
+
+      const configuredLead = d.leadEmployeeId ? employees.find((e) => e.id === d.leadEmployeeId) : null;
+      const lead = configuredLead || deptEmployees[0] || null;
 
       const positionsWithIncumbents = deptPositions.map((p) => {
-        // Find all active employees holding this position
         const assignedEmps = deptEmployees.filter((e) => e.positionId === p.id);
         const filledCount = assignedEmps.length;
         const totalCount = p.totalCount || 1;
@@ -70,6 +130,10 @@ router.get("/org-chart", optionalAuth, async (req, res): Promise<void> => {
         id: d.id,
         name: d.name,
         code: d.code || `DIV-${d.id}`,
+        status: d.status || "active",
+        description: d.description || null,
+        leadEmployeeId: d.leadEmployeeId ?? null,
+        parentDepartmentId: d.parentDepartmentId ?? null,
         headcount: deptEmployees.length,
         positionsCount: deptPositions.length,
         lead: lead ? { id: lead.id, name: lead.name, email: lead.email } : null,
@@ -88,7 +152,28 @@ router.get("/org-chart", optionalAuth, async (req, res): Promise<void> => {
         }),
         positions: positionsWithIncumbents,
       };
-    });
+    };
+
+    const deptsWithStaff = activeDepts.map(mapDivisionRecord);
+    const allDivisionsSummary = sortedAllDepts
+      .filter((d) => d.code !== "DIV-ADM")
+      .map((d) => {
+        const deptEmployees = employees.filter((e) => e.departmentId === d.id);
+        const deptPositions = positions.filter((p) => p.departmentId === d.id);
+        const configuredLead = d.leadEmployeeId ? employees.find((e) => e.id === d.leadEmployeeId) : null;
+        return {
+          id: d.id,
+          name: d.name,
+          code: d.code || `DIV-${d.id}`,
+          status: d.status || "active",
+          description: d.description || null,
+          leadEmployeeId: d.leadEmployeeId ?? null,
+          leadName: configuredLead?.name ?? null,
+          parentDepartmentId: d.parentDepartmentId ?? null,
+          headcount: deptEmployees.length,
+          positionsCount: deptPositions.length,
+        };
+      });
 
     const totalHeadcount = employees.length;
     const totalApprovedPositions = deptsWithStaff.reduce(
@@ -101,7 +186,6 @@ router.get("/org-chart", optionalAuth, async (req, res): Promise<void> => {
     );
     const totalVacancies = Math.max(0, totalApprovedPositions - totalFilledPositions);
 
-    const config = (agency.configuration as Record<string, any> | null) ?? {};
     const directorGeneral = config.directorGeneral || {
       title: "Director General & Chief Executive Officer",
       name: "Dr. Jerry Tetaga",
@@ -116,16 +200,20 @@ router.get("/org-chart", optionalAuth, async (req, res): Promise<void> => {
         name: agency.name || "National Institute of Standards & Industrial Technology (NISIT)",
         totalHeadcount,
         totalDepartments: activeDepts.length,
+        totalDivisions: activeDepts.length,
         totalPositions: totalApprovedPositions,
         totalFilledPositions,
         totalVacancies,
       },
       directorGeneral,
       executiveOffice: {
-        title: "Office of the Director General",
-        headcount: deptsWithStaff.find((d) => d.name.toLowerCase().includes("admin"))?.headcount || 4,
+        title: "Office Of The Director General",
+        headcount: deptsWithStaff.find((d) => d.code === "DIV-ODG" || d.name.toLowerCase().includes("director general"))?.headcount || 0,
       },
       departments: deptsWithStaff,
+      divisions: deptsWithStaff,
+      allDivisions: allDivisionsSummary,
+      defaultDivisions: DEFAULT_NISIT_DIVISIONS,
       allActiveStaff: employees.map((e) => ({
         id: e.id,
         name: e.name,
@@ -437,23 +525,29 @@ router.delete("/org-chart/positions/:id", authMiddleware, requireRole("admin", "
   }
 });
 
-// POST /api/org-chart/departments - Create a new organizational division/department
+// POST /api/org-chart/departments - Create a new organizational division
 router.post("/org-chart/departments", authMiddleware, requireRole("admin", "hr_officer"), async (req, res): Promise<void> => {
   try {
-    const { name, code } = req.body;
-    if (!name || !name.trim()) {
-      res.status(400).json({ error: "Department name is required" });
+    const { name, code, description, leadEmployeeId, parentDepartmentId, status } = req.body;
+    if (!name || !String(name).trim()) {
+      res.status(400).json({ error: "Division name is required" });
       return;
     }
 
     const [agency] = await db.select().from(agenciesTable).limit(1);
     const agencyId = agency?.id || 1;
-
-    const deptCode = code?.trim() || `DIV-${name.trim().slice(0, 3).toUpperCase()}`;
+    const trimmedName = String(name).trim();
+    const deptCode = code && String(code).trim()
+      ? String(code).trim().toUpperCase()
+      : `DIV-${trimmedName.replace(/[^A-Za-z0-9]/g, "").slice(0, 4).toUpperCase()}`;
 
     const [created] = await db.insert(departmentsTable).values({
-      name: name.trim(),
+      name: trimmedName,
       code: deptCode,
+      description: description !== undefined ? (String(description).trim() || null) : null,
+      leadEmployeeId: leadEmployeeId ? Number(leadEmployeeId) : null,
+      parentDepartmentId: parentDepartmentId ? Number(parentDepartmentId) : null,
+      status: status === "inactive" ? "inactive" : "active",
       agencyId,
     }).returning();
 
@@ -464,13 +558,188 @@ router.post("/org-chart/departments", authMiddleware, requireRole("admin", "hr_o
       targetEmail: null,
       actionType: "department_create",
       outcome: "success",
-      details: { departmentId: created.id, name: created.name },
+      details: { divisionId: created.id, name: created.name, code: created.code },
       agencyId,
     });
 
-    res.status(201).json({ success: true, department: created });
+    res.status(201).json({ success: true, department: created, division: created });
   } catch (error) {
-    res.status(500).json({ error: "Failed to create department" });
+    res.status(500).json({ error: "Failed to create division" });
+  }
+});
+
+// PUT /api/org-chart/departments/:id - Update an organizational division (name, code, description, lead, status)
+router.put("/org-chart/departments/:id", authMiddleware, requireRole("admin", "hr_officer"), async (req, res): Promise<void> => {
+  try {
+    const deptId = Number(req.params.id);
+    if (!deptId || Number.isNaN(deptId)) {
+      res.status(400).json({ error: "Invalid division ID" });
+      return;
+    }
+
+    const [existing] = await db.select().from(departmentsTable).where(eq(departmentsTable.id, deptId));
+    if (!existing) {
+      res.status(404).json({ error: "Division not found" });
+      return;
+    }
+
+    const { name, code, description, leadEmployeeId, parentDepartmentId, status } = req.body;
+    const updateFields: Record<string, any> = { updatedAt: new Date() };
+
+    if (name !== undefined && String(name).trim()) updateFields.name = String(name).trim();
+    if (code !== undefined) updateFields.code = String(code).trim() ? String(code).trim().toUpperCase() : null;
+    if (description !== undefined) updateFields.description = String(description).trim() || null;
+    if (leadEmployeeId !== undefined) updateFields.leadEmployeeId = leadEmployeeId ? Number(leadEmployeeId) : null;
+    if (parentDepartmentId !== undefined) {
+      const parentId = parentDepartmentId ? Number(parentDepartmentId) : null;
+      if (parentId === deptId) {
+        res.status(400).json({ error: "A division cannot be its own parent" });
+        return;
+      }
+      updateFields.parentDepartmentId = parentId;
+    }
+    if (status === "active" || status === "inactive") {
+      updateFields.status = status;
+    }
+
+    const [updated] = await db.update(departmentsTable)
+      .set(updateFields)
+      .where(eq(departmentsTable.id, deptId))
+      .returning();
+
+    await writeAuditLog({
+      performedById: req.user?.userId ?? null,
+      performedByEmail: req.user?.email ?? null,
+      targetUserId: null,
+      targetEmail: null,
+      actionType: "department_update",
+      outcome: "success",
+      details: { divisionId: deptId, changes: updateFields },
+      agencyId: existing.agencyId,
+    });
+
+    res.json({ success: true, department: updated, division: updated });
+  } catch (error) {
+    res.status(500).json({ error: "Failed to update division" });
+  }
+});
+
+// PUT /api/org-chart/divisions/order - Persist custom display order of divisions
+router.put("/org-chart/divisions/order", authMiddleware, requireRole("admin", "hr_officer"), async (req, res): Promise<void> => {
+  try {
+    const { divisionOrder } = req.body as { divisionOrder?: number[] };
+    if (!Array.isArray(divisionOrder) || divisionOrder.some((id) => typeof id !== "number" || Number.isNaN(id))) {
+      res.status(400).json({ error: "divisionOrder must be an array of division IDs" });
+      return;
+    }
+
+    const [agency] = await db.select().from(agenciesTable).limit(1);
+    if (!agency) {
+      res.status(404).json({ error: "Agency record not found" });
+      return;
+    }
+
+    const existingConfig = (agency.configuration as Record<string, any> | null) ?? {};
+    const updatedConfig = {
+      ...existingConfig,
+      divisionOrder,
+    };
+
+    await db.update(agenciesTable)
+      .set({ configuration: updatedConfig, updatedAt: new Date() })
+      .where(eq(agenciesTable.id, agency.id));
+
+    await writeAuditLog({
+      performedById: req.user?.userId ?? null,
+      performedByEmail: req.user?.email ?? null,
+      targetUserId: null,
+      targetEmail: null,
+      actionType: "department_update",
+      outcome: "success",
+      details: { divisionOrder },
+      agencyId: agency.id,
+    });
+
+    res.json({ success: true, divisionOrder });
+  } catch (error) {
+    res.status(500).json({ error: "Failed to save division order" });
+  }
+});
+
+// POST /api/org-chart/divisions/sync-defaults - Non-destructive upsert of the 6 standard NISIT divisions
+router.post("/org-chart/divisions/sync-defaults", authMiddleware, requireRole("admin", "hr_officer"), async (req, res): Promise<void> => {
+  try {
+    const hideOthers = Boolean(req.body?.hideOthers);
+    const [agency] = await db.select().from(agenciesTable).limit(1);
+    const agencyId = agency?.id || 1;
+
+    const existingDepts = await db.select().from(departmentsTable).where(eq(departmentsTable.agencyId, agencyId));
+    const orderedIds: number[] = [];
+
+    for (const def of DEFAULT_NISIT_DIVISIONS) {
+      const match = existingDepts.find(
+        (d) =>
+          (d.code && d.code.toUpperCase() === def.code.toUpperCase()) ||
+          d.name.trim().toLowerCase() === def.name.trim().toLowerCase()
+      );
+      if (match) {
+        const [updated] = await db.update(departmentsTable)
+          .set({
+            name: def.name,
+            code: def.code,
+            description: match.description || def.description,
+            status: "active",
+            updatedAt: new Date(),
+          })
+          .where(eq(departmentsTable.id, match.id))
+          .returning();
+        orderedIds.push(updated.id);
+      } else {
+        const [created] = await db.insert(departmentsTable).values({
+          name: def.name,
+          code: def.code,
+          description: def.description,
+          status: "active",
+          agencyId,
+        }).returning();
+        orderedIds.push(created.id);
+      }
+    }
+
+    if (hideOthers) {
+      for (const d of existingDepts) {
+        if (!orderedIds.includes(d.id) && d.status !== "inactive") {
+          await db.update(departmentsTable)
+            .set({ status: "inactive", updatedAt: new Date() })
+            .where(eq(departmentsTable.id, d.id));
+        }
+      }
+    }
+
+    if (agency) {
+      const existingConfig = (agency.configuration as Record<string, any> | null) ?? {};
+      await db.update(agenciesTable)
+        .set({
+          configuration: { ...existingConfig, divisionOrder: orderedIds },
+          updatedAt: new Date(),
+        })
+        .where(eq(agenciesTable.id, agency.id));
+    }
+
+    await writeAuditLog({
+      performedById: req.user?.userId ?? null,
+      performedByEmail: req.user?.email ?? null,
+      targetUserId: null,
+      targetEmail: null,
+      actionType: "department_update",
+      outcome: "success",
+      details: { action: "sync_default_divisions", orderedIds, hideOthers },
+      agencyId,
+    });
+
+    res.json({ success: true, divisionOrder: orderedIds, message: "Standard NISIT divisions synchronized successfully" });
+  } catch (error) {
+    res.status(500).json({ error: "Failed to synchronize default divisions" });
   }
 });
 

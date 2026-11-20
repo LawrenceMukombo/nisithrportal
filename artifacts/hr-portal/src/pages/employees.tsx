@@ -105,7 +105,7 @@ export default function EmployeesPage() {
     },
     {
       key: "department",
-      label: "Department",
+      label: "Division",
       sortable: true,
       sortValue: (e) => e.departmentId ? (deptMap[e.departmentId] ?? "") : "",
       exportValue: (e) => e.departmentId ? (deptMap[e.departmentId] ?? `Dept #${e.departmentId}`) : "—",
@@ -185,10 +185,10 @@ export default function EmployeesPage() {
               <Select value={deptFilter} onValueChange={setDeptFilter}>
                 <SelectTrigger className="w-48" data-testid="select-dept-filter">
                   <Building2 className="h-3.5 w-3.5 mr-1.5 text-muted-foreground" />
-                  <SelectValue placeholder="All Departments" />
+                  <SelectValue placeholder="All Divisions" />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="all">All Departments</SelectItem>
+                  <SelectItem value="all">All Divisions</SelectItem>
                   {departments.map((d) => (
                     <SelectItem key={d.id} value={String(d.id)}>{d.name}</SelectItem>
                   ))}

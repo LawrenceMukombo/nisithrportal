@@ -795,11 +795,11 @@ export default function JobFormPage() {
 
                     <FormField control={form.control} name="departmentId" render={({ field }) => (
                       <FormItem>
-                        <FormLabel>Department</FormLabel>
+                        <FormLabel>Division</FormLabel>
                         <Select onValueChange={(v) => field.onChange(parseInt(v))} value={field.value?.toString()}>
                           <FormControl>
                             <SelectTrigger data-testid="select-department">
-                              <SelectValue placeholder="Select department" />
+                              <SelectValue placeholder="Select division" />
                             </SelectTrigger>
                           </FormControl>
                           <SelectContent>
@@ -1281,7 +1281,7 @@ export default function JobFormPage() {
                   <ReviewSection label="Basic Information" onEdit={() => setCurrentStep(0)}>
                     <ReviewRow label="Job Title" value={values.title} />
                     <ReviewRow label="Reference No." value={values.referenceNumber} />
-                    <ReviewRow label="Department" value={DEPT_LABEL} />
+                    <ReviewRow label="Division" value={DEPT_LABEL} />
                     <ReviewRow label="Employment Type" value={EMPLOYMENT_LABEL} />
                     <ReviewRow label="Work Arrangement" value={ARRANGEMENT_LABEL} />
                     <ReviewRow label="Country" value={values.country} />

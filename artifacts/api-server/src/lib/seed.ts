@@ -2220,23 +2220,22 @@ export async function alignOrganizationalPositionsAndHierarchy(): Promise<void> 
     const [agency] = await db.select().from(agenciesTable).limit(1);
     const agencyId = agency?.id || 1;
 
-    // 1. Ensure all 7 official 2024 statutory divisions exist
+    // 1. Ensure the 6 official NISIT divisions exist (insert-if-not-exists; never overwrite user customizations)
     const deptDefs = [
-      { id: 1, name: "Office of the Director General", code: "DIV-ODG" },
+      { id: 1, name: "Office Of The Director General", code: "DIV-ODG" },
       { id: 2, name: "Corporate Service Division", code: "DIV-CSD" },
       { id: 3, name: "Accreditation Division", code: "DIV-ACD" },
       { id: 4, name: "Certification Division", code: "DIV-CRD" },
       { id: 5, name: "Standards Development Division", code: "DIV-SDD" },
       { id: 6, name: "Metrology Division", code: "DIV-MD" },
-      { id: 7, name: "Radiation Safety & Control Division", code: "DIV-RSD" },
     ];
 
     for (const d of deptDefs) {
       const [existing] = await db.select().from(departmentsTable).where(eq(departmentsTable.id, d.id));
-      if (existing) {
-        await db.update(departmentsTable).set({ name: d.name, code: d.code, agencyId }).where(eq(departmentsTable.id, d.id));
-      } else {
-        await db.insert(departmentsTable).values({ id: d.id, name: d.name, code: d.code, agencyId });
+      if (!existing) {
+        await db.insert(departmentsTable).values({ id: d.id, name: d.name, code: d.code, status: "active", agencyId });
+      } else if (!existing.code) {
+        await db.update(departmentsTable).set({ code: d.code, agencyId }).where(eq(departmentsTable.id, d.id));
       }
     }
 

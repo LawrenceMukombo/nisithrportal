@@ -212,8 +212,14 @@ public class MainActivity extends AppCompatActivity {
 
             @Override
             public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError error) {
-                // Allow self-signed or development certificates on test networks/emulators
-                handler.proceed();
+                boolean isDebuggable = (getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0;
+                if (isDebuggable) {
+                    Log.w(TAG, "Debug build: bypassing SSL error on dev/emulator network: " + error.toString());
+                    handler.proceed();
+                } else {
+                    Log.e(TAG, "Release build: blocked untrusted SSL certificate: " + error.toString());
+                    handler.cancel();
+                }
             }
 
             @Override

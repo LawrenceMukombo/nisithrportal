@@ -40,6 +40,15 @@ export interface LiveStaffMember {
   } | null;
 }
 
+export interface KioskPunchMethods {
+  card: boolean;
+  face: boolean;
+  fingerprint: boolean;
+  iris: boolean;
+  pin: boolean;
+  qr: boolean;
+}
+
 export interface MyAttendanceStats {
   employeeId: number;
   month: string;
@@ -65,7 +74,7 @@ export function getApiBaseUrl(): string {
       (window as any).isAndroidKiosk ||
       (window.location.hostname === "localhost" && window.location.port === "")
     ) {
-      return "https://nisithrportal.lamtoninvestments.com";
+      return "https://nisithr.tech";
     }
   }
   return "";
@@ -206,6 +215,7 @@ export const api = {
     photoUrl?: string;
     biometricsEnrolled?: {
       face?: boolean;
+      facePhotoUrl?: string;
       faceEnrolledAt?: string;
       fingerprint?: boolean;
       fingerprintCredentialId?: string;
@@ -226,6 +236,19 @@ export const api = {
       if (Array.isArray(roster) && roster.length > 0) return roster;
     } catch {}
     return request<any[]>("/api/employees").catch(() => []);
+  },
+
+  async getKioskPunchMethods(): Promise<KioskPunchMethods> {
+    const res = await request<{ methods: KioskPunchMethods }>("/api/clocking/punch-methods");
+    return res.methods;
+  },
+
+  async updateKioskPunchMethods(methods: KioskPunchMethods): Promise<KioskPunchMethods> {
+    const res = await request<{ methods: KioskPunchMethods }>("/api/clocking/punch-methods", {
+      method: "PUT",
+      body: JSON.stringify({ methods }),
+    });
+    return res.methods;
   },
 };
 

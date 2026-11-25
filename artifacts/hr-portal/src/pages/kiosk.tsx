@@ -11,7 +11,7 @@ import {
   User, CheckCircle, ArrowRight, Maximize2, Minimize2, Volume2,
   VolumeX, Activity, Zap, CheckCheck, Landmark, Copy
 } from "lucide-react";
-import { api, GeofenceZone, LiveStaffMember, MyAttendanceStats, getStoredToken, clearStoredToken } from "@/lib/attendance-api";
+import { api, GeofenceZone, LiveStaffMember, MyAttendanceStats, KioskPunchMethods, getStoredToken, clearStoredToken } from "@/lib/attendance-api";
 
 type TabMode = "station" | "presence" | "enroll" | "kiosk" | "mobile" | "history";
 type PromptDirection = "auto" | "in" | "out";
@@ -157,14 +157,25 @@ export default function KioskPage() {
   const [showAdminModal, setShowAdminModal] = useState<boolean>(false);
   const [showApkModal, setShowApkModal] = useState<boolean>(false);
   const [copiedApkUrl, setCopiedApkUrl] = useState<boolean>(false);
-  const [loginEmail, setLoginEmail] = useState("lawrencemukombo2@gmail.com");
-  const [loginPassword, setLoginPassword] = useState("Admin123!");
+  const [loginEmail, setLoginEmail] = useState("");
+  const [loginPassword, setLoginPassword] = useState("");
   const [isLoggingIn, setIsLoggingIn] = useState(false);
   const [loginError, setLoginError] = useState<string | null>(null);
 
   // Grand Staff Attendance Station State
   const [selectedPrompt, setSelectedPrompt] = useState<PromptDirection>("auto");
-  const [registeredMethod, setRegisteredMethod] = useState<RegisteredMethod>("card");
+  const [registeredMethod, setRegisteredMethod] = useState<RegisteredMethod>("face");
+  const [enabledMethods, setEnabledMethods] = useState<KioskPunchMethods>({
+    card: false,
+    face: true,
+    fingerprint: true,
+    iris: false,
+    pin: true,
+    qr: false,
+  });
+  const [showMethodConfig, setShowMethodConfig] = useState<boolean>(false);
+  const [isSavingMethods, setIsSavingMethods] = useState<boolean>(false);
+  const [methodConfigMsg, setMethodConfigMsg] = useState<string | null>(null);
   const [stationInput, setStationInput] = useState<string>("");
   const [stationPinInput, setStationPinInput] = useState<string>("");
   const [isVerifyingStaff, setIsVerifyingStaff] = useState<boolean>(false);
@@ -297,6 +308,54 @@ export default function KioskPage() {
   const [historySortAsc, setHistorySortAsc] = useState<boolean>(false);
   const [historyPage, setHistoryPage] = useState<number>(1);
   const [historyPageSize, setHistoryPageSize] = useState<number>(10);
+
+  // Load persisted kiosk punch methods config on mount
+  useEffect(() => {
+    api.getKioskPunchMethods()
+      .then((methods) => {
+        if (methods) {
+          setEnabledMethods(methods);
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  // Ensure active registeredMethod is always one of the enabled methods
+  useEffect(() => {
+    const order: RegisteredMethod[] = ["face", "fingerprint", "pin", "card", "iris", "qr"];
+    if (!enabledMethods[registeredMethod]) {
+      const firstActive = order.find((m) => enabledMethods[m]) || "face";
+      setRegisteredMethod(firstActive);
+    }
+  }, [enabledMethods, registeredMethod]);
+
+  const handleTogglePunchMethod = async (methodKey: RegisteredMethod) => {
+    const nextValue = !enabledMethods[methodKey];
+    const nextMethods: KioskPunchMethods = { ...enabledMethods, [methodKey]: nextValue };
+    const anyEnabled = Object.values(nextMethods).some(Boolean);
+    if (!anyEnabled) {
+      setMethodConfigMsg("At least one punch method must remain enabled.");
+      playKioskChime("alert", soundEnabled);
+      return;
+    }
+
+    const previous = enabledMethods;
+    setEnabledMethods(nextMethods);
+    setIsSavingMethods(true);
+    setMethodConfigMsg(null);
+    try {
+      const saved = await api.updateKioskPunchMethods(nextMethods);
+      setEnabledMethods(saved);
+      setMethodConfigMsg("✓ Punch method configuration saved.");
+      playKioskChime("success", soundEnabled);
+    } catch (err: any) {
+      setEnabledMethods(previous);
+      setMethodConfigMsg(err.message || "Failed to save punch methods (Admin/HR login required).");
+      playKioskChime("alert", soundEnabled);
+    } finally {
+      setIsSavingMethods(false);
+    }
+  };
 
   // Live clock tick
   useEffect(() => {
@@ -825,10 +884,10 @@ export default function KioskPage() {
     setIsCapturingBiometric(true);
     setBiometricStatusMsg("Please scan your fingerprint on your laptop sensor (Windows Hello)...");
     try {
-      const res = await verifyWebAuthnBiometric();
+      const credentialId = await verifyWebAuthnBiometric();
       setBiometricStatusMsg("✓ Fingerprint verified on platform sensor!");
       const targetId = stationInput.trim() || (enrollStaffList[0]?.employeeNumber || "NISIT-EMP-10001");
-      executeStaffVerificationAndPunch(targetId, "fingerprint", undefined, { credentialId: res.credentialId });
+      executeStaffVerificationAndPunch(targetId, "fingerprint", undefined, { credentialId });
     } catch (err: any) {
       console.warn("Fingerprint sensor direct auth notice:", err.message);
       const targetId = stationInput.trim() || (enrollStaffList[0]?.employeeNumber || "NISIT-EMP-10001");
@@ -1311,9 +1370,6 @@ export default function KioskPage() {
             <div className="p-3 rounded-xl bg-slate-950/80 border border-slate-800/80 text-xs text-slate-300 mb-4 leading-relaxed">
               <strong className="text-slate-100 block mb-0.5">Notice for Staff:</strong>
               Daily sign-in and sign-out does not require email or password. Please use the main turnstile clocking station behind this modal.
-              <div className="mt-2 pt-2 border-t border-slate-800 text-[11px] text-amber-300/90 font-mono">
-                Administrator: <strong>lawrencemukombo2@gmail.com</strong> or <strong>admin@nisit.gov.pg</strong> • Passcode: <strong>Admin123!</strong>
-              </div>
             </div>
 
             {loginError && (
@@ -1446,12 +1502,12 @@ export default function KioskPage() {
               {/* Direct Link & Copy */}
               <div className="p-3 rounded-xl bg-[#090204] border border-red-950 flex items-center justify-between gap-2">
                 <div className="truncate text-[11px] font-mono text-amber-400/90 select-all">
-                  {typeof window !== "undefined" ? `${window.location.origin}/api/clocking/kiosk/apk` : "http://72.60.233.213:8080/api/clocking/kiosk/apk"}
+                  {typeof window !== "undefined" ? `${window.location.origin}/api/clocking/kiosk/apk` : "https://nisithr.tech/api/clocking/kiosk/apk"}
                 </div>
                 <button
                   type="button"
                   onClick={() => {
-                    const url = typeof window !== "undefined" ? `${window.location.origin}/api/clocking/kiosk/apk` : "http://72.60.233.213:8080/api/clocking/kiosk/apk";
+                    const url = typeof window !== "undefined" ? `${window.location.origin}/api/clocking/kiosk/apk` : "https://nisithr.tech/api/clocking/kiosk/apk";
                     navigator.clipboard?.writeText(url);
                     setCopiedApkUrl(true);
                     setTimeout(() => setCopiedApkUrl(false), 2000);
@@ -1929,7 +1985,7 @@ export default function KioskPage() {
                       </span>
                     </div>
                     <p className={`text-[11px] sm:text-xs ${themeClasses.textMuted} mt-0.5 truncate sm:whitespace-normal`}>
-                      {selectedPrompt === "auto" && "Tap card, face, or fingerprint — signs In if arriving, or signs Out if already clocked in."}
+                      {selectedPrompt === "auto" && "Present your face, fingerprint, or PIN — signs In if arriving, or signs Out if already clocked in."}
                       {selectedPrompt === "in" && "Official check-in logged to Section 7 General Orders attendance registry."}
                       {selectedPrompt === "out" && "Concludes daily duty, calculates actual hours worked, and records shift departure."}
                     </p>
@@ -2091,121 +2147,234 @@ export default function KioskPage() {
                       Select Registered Punch Method
                     </h3>
                     <p className={`text-xs ${themeClasses.textMuted}`}>
-                      Tap your Smart ID Card, present your face or biometric fingerprint, or enter your official PIN.
+                      Choose one of the active station methods below to sign in or sign out.
                     </p>
                   </div>
-                  <span className={`text-[11px] font-mono px-3 py-1 rounded-lg border font-bold self-start ${themeClasses.subCard} text-emerald-400`}>
-                    Tablet Optical Engine: Ready
-                  </span>
+                  <div className="flex items-center gap-2 self-start flex-wrap">
+                    {token && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowMethodConfig((v) => !v);
+                          setMethodConfigMsg(null);
+                        }}
+                        className={`text-[11px] px-3 py-1 rounded-lg border font-bold transition flex items-center gap-1.5 ${
+                          showMethodConfig
+                            ? "bg-amber-500/20 border-amber-400 text-amber-300"
+                            : `${themeClasses.subCard} hover:border-amber-400/60 text-amber-300`
+                        }`}
+                        title="Enable or disable punch methods on this kiosk"
+                      >
+                        <SlidersHorizontal className="w-3.5 h-3.5" />
+                        <span>{showMethodConfig ? "Hide Method Settings" : "Configure Methods"}</span>
+                      </button>
+                    )}
+                    <span className={`text-[11px] font-mono px-3 py-1 rounded-lg border font-bold ${themeClasses.subCard} text-emerald-400`}>
+                      Tablet Optical Engine: Ready
+                    </span>
+                  </div>
                 </div>
 
-                {/* 6 Method Selector Segmented Buttons (Touch-Optimized for Tablets) */}
-                <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setRegisteredMethod("card");
-                      playKioskChime("click", soundEnabled);
-                    }}
-                    className={`p-3 rounded-2xl border text-center transition flex flex-col items-center gap-1.5 min-h-[68px] ${
-                      registeredMethod === "card"
-                        ? "bg-red-600/20 border-red-500 shadow-md ring-2 ring-red-500/20 font-bold"
-                        : `${themeClasses.subCard} hover:border-slate-500`
-                    }`}
-                  >
-                    <CreditCard className="w-5 h-5 text-red-400" />
-                    <span className="text-xs">Smart Card</span>
-                    <span className="text-[9px] opacity-60">RFID / NFC Tap</span>
-                  </button>
+                {/* Admin Punch Method Enable/Disable Panel */}
+                {token && showMethodConfig && (
+                  <div className={`p-4 rounded-2xl border border-amber-500/40 bg-amber-950/20 space-y-3`}>
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1">
+                      <div>
+                        <h4 className={`text-xs font-extrabold uppercase tracking-wider text-amber-300 flex items-center gap-1.5`}>
+                          <SlidersHorizontal className="w-3.5 h-3.5" />
+                          Admin Punch Method Controls
+                        </h4>
+                        <p className={`text-[11px] ${themeClasses.textMuted}`}>
+                          Enable or disable punch methods as needed. Changes are saved to the database for all kiosks.
+                        </p>
+                      </div>
+                      {isSavingMethods && (
+                        <span className="text-[11px] text-amber-300 font-mono flex items-center gap-1">
+                          <RefreshCw className="w-3 h-3 animate-spin" /> Saving...
+                        </span>
+                      )}
+                    </div>
 
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setRegisteredMethod("face");
-                      playKioskChime("click", soundEnabled);
-                    }}
-                    className={`p-3 rounded-2xl border text-center transition flex flex-col items-center gap-1.5 min-h-[68px] ${
-                      registeredMethod === "face"
-                        ? "bg-blue-600/20 border-blue-500 shadow-md ring-2 ring-blue-500/20 font-bold"
-                        : `${themeClasses.subCard} hover:border-slate-500`
-                    }`}
-                  >
-                    <ScanFace className="w-5 h-5 text-blue-400" />
-                    <span className="text-xs">Face ID</span>
-                    <span className="text-[9px] opacity-60">3D Biometric</span>
-                  </button>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
+                      {(
+                        [
+                          { key: "card" as RegisteredMethod, label: "Smart Card", sub: "RFID / NFC" },
+                          { key: "face" as RegisteredMethod, label: "Face ID", sub: "3D Camera" },
+                          { key: "fingerprint" as RegisteredMethod, label: "Fingerprint", sub: "Sensor" },
+                          { key: "iris" as RegisteredMethod, label: "IRIS Scan", sub: "Infrared" },
+                          { key: "pin" as RegisteredMethod, label: "Security PIN", sub: "Touch Pad" },
+                          { key: "qr" as RegisteredMethod, label: "QR Pass", sub: "TOTP Scan" },
+                        ]
+                      ).map((item) => {
+                        const active = enabledMethods[item.key];
+                        return (
+                          <button
+                            key={item.key}
+                            type="button"
+                            disabled={isSavingMethods}
+                            onClick={() => handleTogglePunchMethod(item.key)}
+                            className={`p-2.5 rounded-xl border text-left transition flex items-center justify-between gap-2 ${
+                              active
+                                ? "bg-emerald-950/60 border-emerald-500/70 text-emerald-200"
+                                : "bg-slate-950/60 border-slate-700/80 text-slate-400 opacity-75 hover:opacity-100"
+                            }`}
+                          >
+                            <div className="min-w-0">
+                              <div className="text-xs font-bold truncate">{item.label}</div>
+                              <div className="text-[10px] opacity-75 truncate">{item.sub}</div>
+                            </div>
+                            <span
+                              className={`px-1.5 py-0.5 rounded text-[9px] font-black uppercase shrink-0 ${
+                                active ? "bg-emerald-500 text-slate-950" : "bg-slate-800 text-slate-400"
+                              }`}
+                            >
+                              {active ? "ON" : "OFF"}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
 
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setRegisteredMethod("fingerprint");
-                      playKioskChime("click", soundEnabled);
-                    }}
-                    className={`p-3 rounded-2xl border text-center transition flex flex-col items-center gap-1.5 min-h-[68px] ${
-                      registeredMethod === "fingerprint"
-                        ? "bg-emerald-600/20 border-emerald-500 shadow-md ring-2 ring-emerald-500/20 font-bold"
-                        : `${themeClasses.subCard} hover:border-slate-500`
-                    }`}
-                  >
-                    <Fingerprint className="w-5 h-5 text-emerald-400" />
-                    <span className="text-xs">Fingerprint</span>
-                    <span className="text-[9px] opacity-60">Optical Sensor</span>
-                  </button>
+                    {methodConfigMsg && (
+                      <p className="text-[11px] font-medium text-amber-200">{methodConfigMsg}</p>
+                    )}
+                  </div>
+                )}
 
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setRegisteredMethod("iris");
-                      playKioskChime("click", soundEnabled);
-                    }}
-                    className={`p-3 rounded-2xl border text-center transition flex flex-col items-center gap-1.5 min-h-[68px] ${
-                      registeredMethod === "iris"
-                        ? "bg-purple-600/20 border-purple-500 shadow-md ring-2 ring-purple-500/20 font-bold"
-                        : `${themeClasses.subCard} hover:border-slate-500`
-                    }`}
-                  >
-                    <Eye className="w-5 h-5 text-purple-400" />
-                    <span className="text-xs">IRIS Scan</span>
-                    <span className="text-[9px] opacity-60">Infrared Eye</span>
-                  </button>
+                {/* Dynamic Enabled Method Selector Buttons */}
+                {(() => {
+                  const activeCount = Object.values(enabledMethods).filter(Boolean).length;
+                  const gridCols =
+                    activeCount <= 1
+                      ? "grid-cols-1 max-w-xs"
+                      : activeCount === 2
+                      ? "grid-cols-2"
+                      : activeCount === 3
+                      ? "grid-cols-3"
+                      : activeCount === 4
+                      ? "grid-cols-2 sm:grid-cols-4"
+                      : "grid-cols-3 sm:grid-cols-6";
+                  return (
+                    <div className={`grid ${gridCols} gap-2.5`}>
+                      {enabledMethods.card && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRegisteredMethod("card");
+                            playKioskChime("click", soundEnabled);
+                          }}
+                          className={`p-3 rounded-2xl border text-center transition flex flex-col items-center gap-1.5 min-h-[68px] ${
+                            registeredMethod === "card"
+                              ? "bg-red-600/20 border-red-500 shadow-md ring-2 ring-red-500/20 font-bold"
+                              : `${themeClasses.subCard} hover:border-slate-500`
+                          }`}
+                        >
+                          <CreditCard className="w-5 h-5 text-red-400" />
+                          <span className="text-xs">Smart Card</span>
+                          <span className="text-[9px] opacity-60">RFID / NFC Tap</span>
+                        </button>
+                      )}
 
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setRegisteredMethod("pin");
-                      playKioskChime("click", soundEnabled);
-                    }}
-                    className={`p-3 rounded-2xl border text-center transition flex flex-col items-center gap-1.5 min-h-[68px] ${
-                      registeredMethod === "pin"
-                        ? "bg-amber-600/20 border-amber-500 shadow-md ring-2 ring-amber-500/20 font-bold"
-                        : `${themeClasses.subCard} hover:border-slate-500`
-                    }`}
-                  >
-                    <KeyRound className="w-5 h-5 text-amber-400" />
-                    <span className="text-xs">Security PIN</span>
-                    <span className="text-[9px] opacity-60">Touch Pad</span>
-                  </button>
+                      {enabledMethods.face && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRegisteredMethod("face");
+                            playKioskChime("click", soundEnabled);
+                          }}
+                          className={`p-3 rounded-2xl border text-center transition flex flex-col items-center gap-1.5 min-h-[68px] ${
+                            registeredMethod === "face"
+                              ? "bg-blue-600/20 border-blue-500 shadow-md ring-2 ring-blue-500/20 font-bold"
+                              : `${themeClasses.subCard} hover:border-slate-500`
+                          }`}
+                        >
+                          <ScanFace className="w-5 h-5 text-blue-400" />
+                          <span className="text-xs">Face ID</span>
+                          <span className="text-[9px] opacity-60">3D Biometric</span>
+                        </button>
+                      )}
 
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setRegisteredMethod("qr");
-                      playKioskChime("click", soundEnabled);
-                    }}
-                    className={`p-3 rounded-2xl border text-center transition flex flex-col items-center gap-1.5 min-h-[68px] ${
-                      registeredMethod === "qr"
-                        ? "bg-teal-600/20 border-teal-500 shadow-md ring-2 ring-teal-500/20 font-bold"
-                        : `${themeClasses.subCard} hover:border-slate-500`
-                    }`}
-                  >
-                    <QrCode className="w-5 h-5 text-teal-400" />
-                    <span className="text-xs">QR Pass</span>
-                    <span className="text-[9px] opacity-60">Turnstile TOTP</span>
-                  </button>
-                </div>
+                      {enabledMethods.fingerprint && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRegisteredMethod("fingerprint");
+                            playKioskChime("click", soundEnabled);
+                          }}
+                          className={`p-3 rounded-2xl border text-center transition flex flex-col items-center gap-1.5 min-h-[68px] ${
+                            registeredMethod === "fingerprint"
+                              ? "bg-emerald-600/20 border-emerald-500 shadow-md ring-2 ring-emerald-500/20 font-bold"
+                              : `${themeClasses.subCard} hover:border-slate-500`
+                          }`}
+                        >
+                          <Fingerprint className="w-5 h-5 text-emerald-400" />
+                          <span className="text-xs">Fingerprint</span>
+                          <span className="text-[9px] opacity-60">Optical Sensor</span>
+                        </button>
+                      )}
 
-                {/* METHOD VIEW A: SMART CARD / RFID TAP */}
-                {registeredMethod === "card" && (
+                      {enabledMethods.iris && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRegisteredMethod("iris");
+                            playKioskChime("click", soundEnabled);
+                          }}
+                          className={`p-3 rounded-2xl border text-center transition flex flex-col items-center gap-1.5 min-h-[68px] ${
+                            registeredMethod === "iris"
+                              ? "bg-purple-600/20 border-purple-500 shadow-md ring-2 ring-purple-500/20 font-bold"
+                              : `${themeClasses.subCard} hover:border-slate-500`
+                          }`}
+                        >
+                          <Eye className="w-5 h-5 text-purple-400" />
+                          <span className="text-xs">IRIS Scan</span>
+                          <span className="text-[9px] opacity-60">Infrared Eye</span>
+                        </button>
+                      )}
+
+                      {enabledMethods.pin && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRegisteredMethod("pin");
+                            playKioskChime("click", soundEnabled);
+                          }}
+                          className={`p-3 rounded-2xl border text-center transition flex flex-col items-center gap-1.5 min-h-[68px] ${
+                            registeredMethod === "pin"
+                              ? "bg-amber-600/20 border-amber-500 shadow-md ring-2 ring-amber-500/20 font-bold"
+                              : `${themeClasses.subCard} hover:border-slate-500`
+                          }`}
+                        >
+                          <KeyRound className="w-5 h-5 text-amber-400" />
+                          <span className="text-xs">Security PIN</span>
+                          <span className="text-[9px] opacity-60">Touch Pad</span>
+                        </button>
+                      )}
+
+                      {enabledMethods.qr && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRegisteredMethod("qr");
+                            playKioskChime("click", soundEnabled);
+                          }}
+                          className={`p-3 rounded-2xl border text-center transition flex flex-col items-center gap-1.5 min-h-[68px] ${
+                            registeredMethod === "qr"
+                              ? "bg-teal-600/20 border-teal-500 shadow-md ring-2 ring-teal-500/20 font-bold"
+                              : `${themeClasses.subCard} hover:border-slate-500`
+                          }`}
+                        >
+                          <QrCode className="w-5 h-5 text-teal-400" />
+                          <span className="text-xs">QR Pass</span>
+                          <span className="text-[9px] opacity-60">Turnstile TOTP</span>
+                        </button>
+                      )}
+                    </div>
+                  );
+                })()}
+
+                {/* METHOD VIEW A: SMART CARD / RFID TAP (when enabled) */}
+                {enabledMethods.card && registeredMethod === "card" && (
                   <div className={`p-5 rounded-2xl border ${themeClasses.subCard}`}>
                     <div className="flex flex-col md:flex-row items-center gap-6">
                       <div className="w-36 h-28 rounded-2xl bg-gradient-to-tr from-slate-950 to-slate-800 border-2 border-red-500/60 flex flex-col items-center justify-center p-3 shadow-xl shrink-0 text-center relative group">
@@ -2217,7 +2386,7 @@ export default function KioskPage() {
                       <div className="flex-1 w-full space-y-3">
                         <div>
                           <label className={`text-xs font-bold block mb-1 ${themeClasses.textBold}`}>
-                            RFID Contactless Card & Barcode Reader
+                            RFID Contactless Card &amp; Barcode Reader
                           </label>
                           <p className={`text-xs ${themeClasses.textMuted}`}>
                             Tap your smart card against the external USB/Bluetooth reader, or type employee badge ID below:
@@ -2427,8 +2596,8 @@ export default function KioskPage() {
                   </div>
                 )}
 
-                {/* METHOD VIEW D: BIOMETRIC IRIS RECOGNITION */}
-                {registeredMethod === "iris" && (
+                {/* METHOD VIEW D: BIOMETRIC IRIS RECOGNITION (when enabled) */}
+                {enabledMethods.iris && registeredMethod === "iris" && (
                   <div className={`p-5 rounded-2xl border ${themeClasses.subCard}`}>
                     <div className="flex flex-col md:flex-row items-center gap-6">
                       <div className="w-64 h-36 bg-slate-950 border-2 border-purple-500/70 rounded-2xl flex items-center justify-around p-3 shadow-2xl shrink-0 relative overflow-hidden">
@@ -2446,30 +2615,11 @@ export default function KioskPage() {
                       <div className="flex-1 w-full space-y-3">
                         <div>
                           <h4 className={`text-sm font-bold ${themeClasses.textBold}`}>
-                            Twin Infrared IRIS & Retinal Scanner
+                            Twin Infrared IRIS &amp; Retinal Scanner
                           </h4>
                           <p className={`text-xs ${themeClasses.textMuted}`}>
-                            Position eyes 20–30cm from the twin infrared cameras. Eye alignment matches encrypted mathematical iris hashes.
+                            Position eyes 20–30cm from the twin infrared cameras to match encrypted iris hashes.
                           </p>
-                        </div>
-
-                        {/* Quick Officer Selector */}
-                        <div className="space-y-1">
-                          <label className={`text-[11px] font-bold block ${themeClasses.textMuted}`}>
-                            Officer Scanning IRIS:
-                          </label>
-                          <select
-                            value={stationInput}
-                            onChange={(e) => setStationInput(e.target.value)}
-                            className={`w-full rounded-xl px-3 py-2 text-xs border focus:outline-none ${themeClasses.input}`}
-                          >
-                            <option value="">-- Choose Officer or type ID below --</option>
-                            {enrollStaffList.map((emp) => (
-                              <option key={emp.id} value={emp.employeeNumber || `EMP-${emp.id}`}>
-                                {emp.name} ({emp.employeeNumber || `EMP-${emp.id}`})
-                              </option>
-                            ))}
-                          </select>
                         </div>
 
                         <div className="flex gap-2">
@@ -2488,7 +2638,7 @@ export default function KioskPage() {
                             }}
                             className="px-6 py-2.5 rounded-xl bg-purple-600 hover:bg-purple-500 text-white font-bold text-xs shadow-md transition flex items-center gap-1.5 shrink-0"
                           >
-                            <Eye className="w-4 h-4" /> Scan Iris & Clock In
+                            <Eye className="w-4 h-4" /> Scan Iris &amp; Clock In
                           </button>
                         </div>
                       </div>
@@ -2570,8 +2720,8 @@ export default function KioskPage() {
                   </div>
                 )}
 
-                {/* METHOD VIEW F: TURNSTILE QR SCANNER */}
-                {registeredMethod === "qr" && (
+                {/* METHOD VIEW F: TURNSTILE QR SCANNER (when enabled) */}
+                {enabledMethods.qr && registeredMethod === "qr" && (
                   <div className={`p-5 rounded-2xl border ${themeClasses.subCard}`}>
                     <div className="flex flex-col md:flex-row items-center gap-6">
                       <div className="w-48 h-48 bg-white rounded-2xl p-4 flex flex-col items-center justify-center shadow-2xl shrink-0 text-slate-900 relative">
@@ -2603,7 +2753,7 @@ export default function KioskPage() {
                             type="text"
                             value={stationInput}
                             onChange={(e) => setStationInput(e.target.value)}
-                            placeholder="Enter officer badge ID or scan finger..."
+                            placeholder="Enter officer badge ID or scan QR..."
                             className={`flex-1 rounded-xl px-4 py-3 text-xs font-mono border focus:outline-none ${themeClasses.input}`}
                           />
                           <button
@@ -2944,30 +3094,6 @@ export default function KioskPage() {
                         );
                       })()}
 
-                      {/* Smart Card / RFID Field */}
-                      <div className="space-y-1.5">
-                        <label className={`text-xs font-semibold flex items-center gap-1.5 ${themeClasses.textBold}`}>
-                          <CreditCard className="w-3.5 h-3.5 text-red-400" />
-                          Smart Card / RFID Badge Serial UID
-                        </label>
-                        <div className="flex gap-2">
-                          <input
-                            type="text"
-                            value={enrollRfid}
-                            onChange={(e) => setEnrollRfid(e.target.value)}
-                            placeholder="e.g. RFID-10001 (or tap card on tablet reader)"
-                            className={`flex-1 rounded-xl px-3.5 py-2.5 text-xs font-mono border focus:outline-none ${themeClasses.input}`}
-                          />
-                          <button
-                            type="button"
-                            onClick={() => setEnrollRfid(`RFID-${10000 + Number(selectedEnrollEmpId)}`)}
-                            className={`px-3 py-2 rounded-xl border text-xs font-bold transition ${themeClasses.subCard} hover:border-slate-500`}
-                          >
-                            Default
-                          </button>
-                        </div>
-                      </div>
-
                       {/* Attendance Security PIN */}
                       <div className="space-y-1.5">
                         <label className={`text-xs font-semibold flex items-center gap-1.5 ${themeClasses.textBold}`}>
@@ -3117,31 +3243,6 @@ export default function KioskPage() {
                               </div>
                             )}
                           </div>
-
-                          {/* 3. IRIS & RETINAL RECOGNITION */}
-                          <div className={`p-4 rounded-2xl border ${themeClasses.subCard} space-y-2`}>
-                            <div className="flex items-center justify-between">
-                              <div className="flex items-center gap-2">
-                                <Eye className="w-4 h-4 text-purple-400" />
-                                <span className={`text-xs font-bold ${themeClasses.textBold}`}>IRIS Recognition (Twin-Infrared Retinal Map)</span>
-                              </div>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setEnrollIris(!enrollIris);
-                                  setBiometricStatusMsg(enrollIris ? "Iris biometric disabled" : "✓ Twin-Iris infrared template generated");
-                                }}
-                                className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition ${
-                                  enrollIris ? "bg-purple-900/60 border-purple-500 text-purple-300" : `${themeClasses.subCard}`
-                                }`}
-                              >
-                                {enrollIris ? "✓ Iris Enrolled" : "Enroll Iris Scan"}
-                              </button>
-                            </div>
-                            <p className={`text-[10px] ${themeClasses.textMuted}`}>
-                              Uses twin infrared cameras to calculate 256-bit Gabor wavelet phase codes for high-security areas.
-                            </p>
-                          </div>
                         </div>
                       </div>
 
@@ -3153,7 +3254,7 @@ export default function KioskPage() {
                             const emp = enrollStaffList.find((e) => e.id === selectedEnrollEmpId);
                             if (emp) {
                               setActiveTab("station");
-                              executeStaffVerificationAndPunch(emp.rfidCardNumber || emp.employeeNumber, "card");
+                              executeStaffVerificationAndPunch(emp.employeeNumber || `EMP-${emp.id}`, "face");
                             }
                           }}
                           className={`px-4 py-2.5 rounded-xl border text-xs font-bold transition flex items-center gap-1.5 ${themeClasses.subCard} hover:border-slate-500`}

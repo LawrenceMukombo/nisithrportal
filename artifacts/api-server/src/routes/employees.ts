@@ -77,7 +77,23 @@ router.get("/employees/me", authMiddleware, async (req, res): Promise<void> => {
       return;
     }
 
-    res.json(emp);
+    let divisionName: string | null = null;
+    if (emp.departmentId) {
+      const [dept] = await db.select({ name: departmentsTable.name }).from(departmentsTable).where(eq(departmentsTable.id, emp.departmentId));
+      divisionName = dept?.name ?? null;
+    }
+
+    let positionTitle: string | null = null;
+    if (emp.positionId) {
+      const [pos] = await db.select({ title: positionsTable.title }).from(positionsTable).where(eq(positionsTable.id, emp.positionId));
+      positionTitle = pos?.title ?? null;
+    }
+
+    res.json({
+      ...emp,
+      divisionName,
+      positionTitle,
+    });
   } catch (error) {
     res.status(500).json({ error: "Failed to fetch profile" });
   }

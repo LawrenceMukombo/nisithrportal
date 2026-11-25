@@ -64,8 +64,8 @@ function sortDivisionsByConfig<T extends { id: number; name: string; code?: stri
   });
 }
 
-// GET /api/org-chart - Generate full organizational hierarchy tree
-router.get("/org-chart", optionalAuth, async (req, res): Promise<void> => {
+// GET /api/org-chart - Generate full organizational hierarchy tree (authenticated staff only)
+router.get("/org-chart", authMiddleware, async (req, res): Promise<void> => {
   try {
     const agencies = await db.select().from(agenciesTable).limit(1);
     const agency = agencies[0] || { id: 1, name: "National Institute of Standards & Industrial Technology (NISIT)", configuration: null };

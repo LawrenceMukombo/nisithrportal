@@ -6,7 +6,7 @@ import {
   ScrollText, Building2, FolderKanban, Settings, LogOut,
   ChevronRight, ChevronDown, Menu, X, Moon, Sun, StarIcon, GitBranch, Puzzle, UserCog, Clock,
   Calendar, Timer, UserPlus, UserMinus, Target, GraduationCap, HeartHandshake, Home,
-  FolderLock, FileBadge, BarChart3, ShieldCheck, BookOpen, MessageSquare, Banknote, History,
+  FolderLock, FileBadge, BarChart3, ShieldCheck, BookOpen, MessageSquare, Banknote, History, ScanFace,
 } from "lucide-react";
 import { useAuth, useRole } from "@/contexts/use-auth";
 import { cn } from "@/lib/utils";
@@ -69,8 +69,8 @@ function useNavItems() {
   if (isApplicant) {
     items.push({ label: "My Applications", href: "/my-applications", icon: FileText });
     items.push({ label: "My Account", href: "/account", icon: UserCog });
-  } else if (isAdmin || isHrOfficer || isHiringManager) {
-    items.push({ label: "My Account", href: "/account", icon: UserCog });
+  } else {
+    items.push({ label: "My Profile & Account", href: "/account", icon: UserCog });
   }
   items.push({ label: "Help & User Guide", href: "/help", icon: BookOpen });
 
@@ -103,6 +103,7 @@ function useNavItems() {
     items.push({ label: "Time in History", href: "/time-history", icon: History });
     items.push({ label: "Leave & Absence", href: "/leave", icon: Calendar });
     items.push({ label: "Attendance Clock", href: "/attendance", icon: Timer });
+    items.push({ label: "Attendance Kiosk", href: "/kiosk", icon: ScanFace });
     items.push({ label: "Document Vault", href: "/documents", icon: FolderLock });
     items.push({ label: "HR Letters", href: "/hr-letters", icon: FileBadge });
     items.push({ label: "Performance & OKRs", href: "/performance", icon: Target });
@@ -212,7 +213,7 @@ function groupNavItems(items: NavItem[]): NavGroup[] {
     ["Overview", ["/dashboard", "/executive-dashboard", "/org-chart", "/messages"]],
     ["Recruitment", ["/jobs", "/applications", "/shortlisted", "/candidates", "/workflow"]],
     ["People management", ["/employees", "/onboarding", "/contracts", "/offboarding"]],
-    ["Employee services", ["/payroll", "/leave", "/attendance", "/documents", "/hr-letters", "/performance", "/training", "/benefits", "/housing"]],
+    ["Employee services", ["/payroll", "/leave", "/attendance", "/kiosk", "/documents", "/hr-letters", "/performance", "/training", "/benefits", "/housing"]],
     ["Administration", ["/departments", "/reports", "/users", "/integrations", "/settings/pipeline-sla"]],
     ["My profile", ["/account", "/my-applications", "/help"]],
   ];
@@ -237,7 +238,7 @@ function NavSection({ group, collapsed, open, onToggle }: { group: NavGroup; col
 export function AppLayout({ children }: { children: React.ReactNode }) {
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
-  const [openSections, setOpenSections] = useState<Record<string, boolean>>({ Overview: true, Recruitment: true, "People management": true, "Employee services": false, Administration: false, "My profile": true });
+  const [openSections, setOpenSections] = useState<Record<string, boolean>>({ Overview: true, Recruitment: true, "People management": true, "Employee services": true, Administration: false, "My profile": true });
   const { user, logout, role } = useAuth();
   const navItems = useNavItems();
   const navGroups = groupNavItems(navItems);

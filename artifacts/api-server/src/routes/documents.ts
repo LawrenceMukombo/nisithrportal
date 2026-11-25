@@ -193,12 +193,7 @@ router.post("/hr-letters/request", authMiddleware, async (req, res): Promise<voi
     }
 
     if (!targetEmployeeId) {
-      const [firstEmp] = await db.select({ id: employeesTable.id }).from(employeesTable).limit(1);
-      targetEmployeeId = firstEmp?.id;
-    }
-
-    if (!targetEmployeeId) {
-      res.status(400).json({ error: "No employee record found to issue letter for" });
+      res.status(400).json({ error: "No employee profile linked to your account. Contact HR to link your employee record." });
       return;
     }
 
@@ -227,7 +222,7 @@ router.post("/hr-letters/request", authMiddleware, async (req, res): Promise<voi
 
     res.status(201).json(letterReq);
   } catch (error: any) {
-    res.status(500).json({ error: error?.message || "Failed to request HR letter" });
+    res.status(500).json({ error: "Failed to request HR letter" });
   }
 });
 
@@ -423,12 +418,31 @@ router.delete("/documents/:id", authMiddleware, async (req, res): Promise<void> 
   }
 });
 
-// GET /api/hr-letters - List HR letter requests
-router.get("/hr-letters", authMiddleware, requireRole("admin", "hr_manager", "hr_officer"), async (req, res): Promise<void> => {
+// GET /api/hr-letters - List HR letter requests (HR/Admin see agency requests; employees see own requests)
+router.get("/hr-letters", authMiddleware, async (req, res): Promise<void> => {
   try {
     const employeeIdParam = req.query.employee_id ? parseInt(req.query.employee_id as string) : undefined;
+    const isHrOrAdmin = hasHrAccess(req) || ["admin", "hr_manager", "hr_officer", "executive"].includes(req.user?.roleName || "");
     const conditions = [];
-    if (employeeIdParam) conditions.push(eq(hrLetterRequestsTable.employeeId, employeeIdParam));
+
+    if (isHrOrAdmin) {
+      const agencyId = getTenantAgencyId(req);
+      if (agencyId != null) conditions.push(eq(employeesTable.agencyId, agencyId));
+      if (employeeIdParam && !Number.isNaN(employeeIdParam)) {
+        conditions.push(eq(hrLetterRequestsTable.employeeId, employeeIdParam));
+      }
+    } else {
+      const ownEmployeeId = await currentEmployeeId(req);
+      if (!ownEmployeeId) {
+        res.json([]);
+        return;
+      }
+      if (employeeIdParam && employeeIdParam !== ownEmployeeId) {
+        res.status(403).json({ error: "Forbidden: cannot view another employee's HR letter requests" });
+        return;
+      }
+      conditions.push(eq(hrLetterRequestsTable.employeeId, ownEmployeeId));
+    }
 
     const requests = await db
       .select({
@@ -452,56 +466,6 @@ router.get("/hr-letters", authMiddleware, requireRole("admin", "hr_manager", "hr
     res.json(requests);
   } catch (error) {
     res.status(500).json({ error: "Failed to fetch HR letter requests" });
-  }
-});
-
-// POST /api/hr-letters/request - Request HR letter
-router.post("/hr-letters/request", authMiddleware, async (req, res): Promise<void> => {
-  try {
-    const { employeeId, letterType, addressee, purpose } = req.body;
-
-    if (!letterType || !addressee || !purpose) {
-      res.status(400).json({ error: "Letter type, addressee, and purpose are required" });
-      return;
-    }
-
-    let targetEmployeeId = employeeId ? parseInt(employeeId) : undefined;
-    const ownEmployeeId = await currentEmployeeId(req);
-
-    if (!targetEmployeeId) {
-      targetEmployeeId = ownEmployeeId ?? undefined;
-    }
-
-    if (!targetEmployeeId) {
-      const [firstEmp] = await db.select({ id: employeesTable.id }).from(employeesTable).limit(1);
-      targetEmployeeId = firstEmp?.id;
-    }
-
-    if (!targetEmployeeId) {
-      res.status(400).json({ error: "No employee record found to issue letter for" });
-      return;
-    }
-
-    const isHrOrAdmin = hasHrAccess(req) || req.user?.roleName === "admin" || req.user?.roleName === "hr_officer";
-    if (!isHrOrAdmin && targetEmployeeId !== ownEmployeeId) {
-      res.status(403).json({ error: "Forbidden: cannot request a letter for this employee" });
-      return;
-    }
-
-    const [letterReq] = await db
-      .insert(hrLetterRequestsTable)
-      .values({
-        employeeId: targetEmployeeId,
-        letterType,
-        addressee,
-        purpose,
-        status: "pending",
-      })
-      .returning();
-
-    res.status(201).json(letterReq);
-  } catch (error: any) {
-    res.status(500).json({ error: error?.message || "Failed to request HR letter" });
   }
 });
 

@@ -90,9 +90,45 @@ router.get("/temporal/timeline", authMiddleware, async (req: Request, res: Respo
       return;
     }
 
-    // Privileged query with dynamic filters
-    let baseQuery = `
-      SELECT 
+    // Privileged query with safe Drizzle parameterized filters
+    const filterClauses = [sql`1 = 1`];
+
+    if (rawEntityType) {
+      filterClauses.push(sql`entity_type = ${rawEntityType}`);
+    }
+    if (rawEntityId) {
+      filterClauses.push(sql`entity_id = ${rawEntityId}`);
+    }
+    if (eventType) {
+      filterClauses.push(sql`event_type = ${eventType}`);
+    }
+    if (fromDate) {
+      filterClauses.push(sql`valid_from >= ${fromDate}::timestamptz`);
+    }
+    if (toDate) {
+      filterClauses.push(sql`valid_from <= ${toDate}::timestamptz`);
+    }
+    if (search) {
+      const pattern = `%${search}%`;
+      filterClauses.push(
+        sql`(entity_name ILIKE ${pattern} OR event_title ILIKE ${pattern} OR change_summary ILIKE ${pattern} OR transaction_number ILIKE ${pattern})`
+      );
+    }
+
+    const whereClause = sql.join(filterClauses, sql` AND `);
+
+    const countRes = await db.execute(sql`
+      SELECT COUNT(*)::int AS count
+      FROM temporal_transaction_snapshots
+      WHERE ${whereClause}
+    `);
+    const total = (countRes.rows[0] as any)?.count || 0;
+
+    const safeLimit = Math.min(Math.max(1, Number(pageSize) || 25), 100);
+    const safeOffset = Math.max(0, Number(offset) || 0);
+
+    const result = await db.execute(sql`
+      SELECT
         id,
         transaction_number,
         entity_type,
@@ -111,55 +147,24 @@ router.get("/temporal/timeline", authMiddleware, async (req: Request, res: Respo
         checksum,
         metadata
       FROM temporal_transaction_snapshots
-      WHERE 1=1
-    `;
-    const params: any[] = [];
-
-    if (rawEntityType) {
-      params.push(rawEntityType);
-      baseQuery += ` AND entity_type = $${params.length}`;
-    }
-    if (rawEntityId) {
-      params.push(rawEntityId);
-      baseQuery += ` AND entity_id = $${params.length}`;
-    }
-    if (eventType) {
-      params.push(eventType);
-      baseQuery += ` AND event_type = $${params.length}`;
-    }
-    if (fromDate) {
-      params.push(fromDate);
-      baseQuery += ` AND valid_from >= $${params.length}::timestamptz`;
-    }
-    if (toDate) {
-      params.push(toDate);
-      baseQuery += ` AND valid_from <= $${params.length}::timestamptz`;
-    }
-    if (search) {
-      params.push(`%${search}%`);
-      baseQuery += ` AND (entity_name ILIKE $${params.length} OR event_title ILIKE $${params.length} OR change_summary ILIKE $${params.length} OR transaction_number ILIKE $${params.length})`;
-    }
-
-    const countQuery = `SELECT COUNT(*)::int as count FROM (${baseQuery}) sub`;
-    const countRes = await db.execute(sql.raw(countQuery));
-    const total = (countRes.rows[0] as any)?.count || 0;
-
-    baseQuery += ` ORDER BY valid_from DESC, recorded_at DESC LIMIT ${pageSize} OFFSET ${offset}`;
-    const result = await db.execute(sql.raw(baseQuery));
+      WHERE ${whereClause}
+      ORDER BY valid_from DESC, recorded_at DESC
+      LIMIT ${safeLimit} OFFSET ${safeOffset}
+    `);
 
     res.json({
       success: true,
       data: result.rows,
       pagination: {
         page,
-        pageSize,
+        pageSize: safeLimit,
         total,
-        totalPages: Math.ceil(total / pageSize),
+        totalPages: Math.ceil(total / safeLimit),
       },
     });
   } catch (err: any) {
     logger.error({ err }, "Failed to fetch temporal timeline");
-    res.status(500).json({ success: false, message: "Failed to load timeline", error: err.message });
+    res.status(500).json({ success: false, message: "Failed to load timeline" });
   }
 });
 

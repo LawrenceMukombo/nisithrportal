@@ -23,7 +23,8 @@ export type AuditActionType =
   | "position_create"
   | "position_update"
   | "position_delete"
-  | "department_create";
+  | "department_create"
+  | "department_update";
 
 export type AuditOutcome = "success" | "rejected";
 

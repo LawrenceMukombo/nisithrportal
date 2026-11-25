@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo } from "react";
+import { Link } from "wouter";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   Clock,
@@ -467,6 +468,12 @@ export default function AttendancePage() {
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            <Link href="/kiosk">
+              <Button variant="default" className="shadow-sm gap-2" data-testid="button-open-kiosk-station">
+                <ExternalLink className="w-4 h-4" />
+                Open Attendance Kiosk
+              </Button>
+            </Link>
             <Button
               variant="outline"
               onClick={() => setKioskModalOpen(true)}

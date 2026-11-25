@@ -2,7 +2,9 @@ import { useEffect, useState } from "react";
 import { useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
-import { Bell, Info, Mail, Clock, UserCircle } from "lucide-react";
+import { Bell, Info, Mail, Clock, UserCircle, Building2, Briefcase, Calendar, Timer, ScanFace, Banknote, BadgeCheck, Phone } from "lucide-react";
+import { Link } from "wouter";
+import { Badge } from "@/components/ui/badge";
 import { AppLayout } from "@/layouts/app-layout";
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
 import { Input } from "@/components/ui/input";
@@ -57,6 +59,44 @@ export default function AccountPage() {
   const [closingPrefsLoading, setClosingPrefsLoading] = useState(false);
   const [closingPrefsSaving, setClosingPrefsSaving] = useState(false);
   const [sessionTimeout, setSessionTimeout] = useState<number>(() => getSessionTimeoutMinutes());
+  const [employeeProfile, setEmployeeProfile] = useState<{
+    id: number;
+    employeeNumber?: string | null;
+    name?: string | null;
+    email?: string | null;
+    phone?: string | null;
+    divisionName?: string | null;
+    positionTitle?: string | null;
+    gradeLevel?: string | null;
+    employmentType?: string | null;
+    startDate?: string | null;
+    status?: string | null;
+  } | null>(null);
+  const [employeeLoading, setEmployeeLoading] = useState(false);
+
+  useEffect(() => {
+    if (isApplicant) return;
+    let cancelled = false;
+    setEmployeeLoading(true);
+    (async () => {
+      try {
+        const token = getToken();
+        const res = await fetch("/api/employees/me", {
+          headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+          credentials: "include",
+        });
+        if (res.ok && !cancelled) {
+          const data = await res.json();
+          setEmployeeProfile(data);
+        }
+      } catch {
+        // ignore if no linked employee profile
+      } finally {
+        if (!cancelled) setEmployeeLoading(false);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [isApplicant]);
 
   const onSessionTimeoutChange = (value: string) => {
     const minutes = Number(value);
@@ -248,11 +288,95 @@ export default function AccountPage() {
 
   return (
     <AppLayout>
-      <div className="max-w-lg space-y-6">
+      <div className="p-6 max-w-4xl mx-auto space-y-6">
         <div>
-          <h1 className="text-2xl font-bold text-foreground">My Account</h1>
-          <p className="text-muted-foreground text-sm mt-1">Manage your account details.</p>
+          <h1 className="text-2xl font-bold text-foreground">My Profile &amp; Account</h1>
+          <p className="text-muted-foreground text-sm mt-1">View your employment details, access staff self-service tools, and manage your account.</p>
         </div>
+
+        {!isApplicant && (
+          <Card className="border-primary/25 bg-gradient-to-r from-primary/5 via-card to-card" data-testid="card-employee-self-service">
+            <CardHeader className="pb-3">
+              <CardTitle className="flex items-center justify-between gap-2 text-base">
+                <span className="flex items-center gap-2">
+                  <BadgeCheck className="h-4 w-4 text-primary" />
+                  My Employee Details &amp; Quick Actions
+                </span>
+                {employeeProfile?.status && (
+                  <Badge variant="outline" className="border-emerald-400 text-emerald-700 dark:text-emerald-400 capitalize">
+                    {employeeProfile.status}
+                  </Badge>
+                )}
+              </CardTitle>
+              <CardDescription>
+                Quickly check your NISIT employment record, view leave balances, or register your daily attendance.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              {employeeLoading ? (
+                <p className="text-xs text-muted-foreground">Loading your employee record…</p>
+              ) : employeeProfile ? (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 text-sm p-3.5 rounded-xl bg-muted/30 border border-border/60">
+                  <div>
+                    <p className="text-muted-foreground text-xs">Full Name</p>
+                    <p className="font-semibold">{employeeProfile.name || "—"}</p>
+                  </div>
+                  <div>
+                    <p className="text-muted-foreground text-xs">Employee Number</p>
+                    <p className="font-mono font-semibold text-primary">{employeeProfile.employeeNumber || `EMP-${employeeProfile.id}`}</p>
+                  </div>
+                  <div>
+                    <p className="text-muted-foreground text-xs flex items-center gap-1"><Building2 className="h-3 w-3" /> Division</p>
+                    <p className="font-medium">{employeeProfile.divisionName || "—"}</p>
+                  </div>
+                  <div>
+                    <p className="text-muted-foreground text-xs flex items-center gap-1"><Briefcase className="h-3 w-3" /> Position Title</p>
+                    <p className="font-medium">{employeeProfile.positionTitle || "—"}</p>
+                  </div>
+                  <div>
+                    <p className="text-muted-foreground text-xs">Substantive Grade</p>
+                    <p className="font-medium">{employeeProfile.gradeLevel || "—"}</p>
+                  </div>
+                  <div>
+                    <p className="text-muted-foreground text-xs flex items-center gap-1"><Phone className="h-3 w-3" /> Phone / Contact</p>
+                    <p className="font-medium">{employeeProfile.phone || employeeProfile.email || user?.email || "—"}</p>
+                  </div>
+                </div>
+              ) : (
+                <p className="text-xs text-muted-foreground">
+                  Signed in as <strong>{user?.email}</strong>. Contact HR if your employee master file has not been linked yet.
+                </p>
+              )}
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                <Link href="/attendance">
+                  <Button variant="default" className="w-full h-10 text-xs font-semibold gap-1.5" data-testid="button-self-service-attendance">
+                    <Timer className="h-4 w-4" />
+                    Register Attendance
+                  </Button>
+                </Link>
+                <Link href="/kiosk">
+                  <Button variant="outline" className="w-full h-10 text-xs font-semibold gap-1.5 border-primary/40 text-primary hover:bg-primary/10" data-testid="button-self-service-kiosk">
+                    <ScanFace className="h-4 w-4" />
+                    Attendance Kiosk
+                  </Button>
+                </Link>
+                <Link href="/leave">
+                  <Button variant="outline" className="w-full h-10 text-xs font-semibold gap-1.5" data-testid="button-self-service-leave">
+                    <Calendar className="h-4 w-4" />
+                    My Leave
+                  </Button>
+                </Link>
+                <Link href="/payroll">
+                  <Button variant="outline" className="w-full h-10 text-xs font-semibold gap-1.5" data-testid="button-self-service-payroll">
+                    <Banknote className="h-4 w-4" />
+                    My Payslips
+                  </Button>
+                </Link>
+              </div>
+            </CardContent>
+          </Card>
+        )}
 
         <Card data-testid="card-logged-in-profile">
           <CardHeader className="pb-3">

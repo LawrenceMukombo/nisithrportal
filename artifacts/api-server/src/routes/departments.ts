@@ -144,7 +144,11 @@ router.delete("/departments/:id", authMiddleware, requireRole("admin", "hr_offic
     return;
   }
   if (!assertTenantAccess(res, existing.agencyId, getTenantAgencyId(req))) return;
-  await db.delete(departmentsTable).where(eq(departmentsTable.id, id));
+  // Non-destructive soft-deactivation preserves historical positions, staff & audit references
+  await db
+    .update(departmentsTable)
+    .set({ status: "inactive", updatedAt: new Date() })
+    .where(eq(departmentsTable.id, id));
   res.sendStatus(204);
 });
 

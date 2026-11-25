@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useGetDashboardSummary, useGetDashboardRecruitmentPipeline, useGetDashboardContractExpiries, useGetDashboardWorkforceGaps, useAiPredictWorkforce, getGetDashboardSummaryQueryKey, getGetDashboardRecruitmentPipelineQueryKey, getGetDashboardContractExpiriesQueryKey, getGetDashboardWorkforceGapsQueryKey, getAiPredictWorkforceQueryKey } from "@workspace/api-client-react";
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, PieChart, Pie, Cell, Legend } from "recharts";
-import { Briefcase, Users, FileText, UserCheck, ScrollText, TrendingUp, AlertTriangle, Clock, Brain, Loader2, RefreshCw, ChevronRight, Database, Bookmark, Send, Sparkles, CheckCircle2, ArrowRight } from "lucide-react";
+import { Briefcase, Users, FileText, UserCheck, ScrollText, TrendingUp, AlertTriangle, Clock, Brain, Loader2, RefreshCw, ChevronRight, Database, Bookmark, Send, Sparkles, CheckCircle2, ArrowRight, Calendar, Timer, ScanFace, Building2, Banknote, UserCircle } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -236,11 +236,178 @@ function ApplicantDashboardView() {
   );
 }
 
+// ─── EMPLOYEE SELF-SERVICE DASHBOARD VIEW ──────────────────────────────────
+
+function EmployeeDashboardView() {
+  const { user, token } = useAuth();
+  const [, setLocation] = useLocation();
+  const [profile, setProfile] = useState<any | null>(null);
+  const [myAttendance, setMyAttendance] = useState<any[]>([]);
+  const [myLeave, setMyLeave] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
+    Promise.all([
+      fetch("/api/employees/me", { headers }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+      fetch("/api/attendance", { headers }).then((r) => (r.ok ? r.json() : [])).catch(() => []),
+      fetch("/api/leave", { headers }).then((r) => (r.ok ? r.json() : [])).catch(() => []),
+    ]).then(([emp, att, lv]) => {
+      setProfile(emp);
+      setMyAttendance(Array.isArray(att) ? att : []);
+      setMyLeave(Array.isArray(lv) ? lv : []);
+      setLoading(false);
+    });
+  }, [token]);
+
+  const todayStr = new Date().toISOString().split("T")[0];
+  const todayPunch = myAttendance.find((a) => a.date === todayStr);
+  const pendingLeaveCount = myLeave.filter((l) => l.status === "pending").length;
+  const approvedLeaveCount = myLeave.filter((l) => l.status === "approved").length;
+
+  return (
+    <div className="p-6 max-w-7xl mx-auto space-y-6">
+      {/* Employee Welcome Banner */}
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-gradient-to-r from-primary/10 via-primary/5 to-background p-6 rounded-xl border border-primary/20">
+        <div>
+          <div className="flex items-center gap-2 flex-wrap">
+            <h1 className="text-2xl font-bold text-foreground">
+              Employee Self-Service Hub
+            </h1>
+            <Badge variant="secondary" className="bg-primary/20 text-primary border-primary/30">
+              NISIT Staff Portal
+            </Badge>
+          </div>
+          <p className="text-muted-foreground text-sm mt-1">
+            Welcome back, <strong>{profile?.name || user?.name || user?.email}</strong>. Check your employee details, manage leave requests, and register your daily attendance.
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <Button onClick={() => setLocation("/attendance")} className="gap-2" data-testid="button-emp-register-attendance">
+            <Timer className="h-4 w-4" /> Register Attendance
+          </Button>
+          <Button variant="outline" onClick={() => setLocation("/kiosk")} className="gap-2 border-primary/40 text-primary hover:bg-primary/10" data-testid="button-emp-open-kiosk">
+            <ScanFace className="h-4 w-4" /> Open Attendance Kiosk
+          </Button>
+          <Button variant="outline" onClick={() => setLocation("/leave")} className="gap-2" data-testid="button-emp-my-leave">
+            <Calendar className="h-4 w-4" /> My Leave
+          </Button>
+        </div>
+      </div>
+
+      {/* Quick KPI Cards */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <StatCard
+          label="Today's Attendance"
+          value={loading ? "…" : todayPunch?.clockOut ? "Clocked Out" : todayPunch?.clockIn ? "Clocked In" : "Not Clocked In"}
+          delta={todayPunch?.clockIn ? `In: ${new Date(todayPunch.clockIn).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : "Click to register attendance"}
+          icon={Clock}
+          onClick={() => setLocation("/attendance")}
+        />
+        <StatCard
+          label="Attendance Kiosk"
+          value="Ready"
+          delta="Face ID • Fingerprint • PIN"
+          icon={ScanFace}
+          onClick={() => setLocation("/kiosk")}
+        />
+        <StatCard
+          label="My Leave Requests"
+          value={loading ? "…" : myLeave.length}
+          delta={`${approvedLeaveCount} approved • ${pendingLeaveCount} pending`}
+          icon={Calendar}
+          onClick={() => setLocation("/leave")}
+        />
+        <StatCard
+          label="My Payslips"
+          value="View"
+          delta="Payroll & remuneration history"
+          icon={Banknote}
+          onClick={() => setLocation("/payroll")}
+        />
+      </div>
+
+      {/* Employee Profile & Recent Activity */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        <Card className="lg:col-span-2">
+          <CardHeader className="flex flex-row items-center justify-between">
+            <div>
+              <CardTitle className="flex items-center gap-2 text-base">
+                <UserCircle className="h-4 w-4 text-primary" /> My Employment Details
+              </CardTitle>
+              <CardDescription>Your official NISIT personnel record</CardDescription>
+            </div>
+            <Button variant="outline" size="sm" onClick={() => setLocation("/account")}>
+              Full Profile <ArrowRight className="h-3.5 w-3.5 ml-1" />
+            </Button>
+          </CardHeader>
+          <CardContent>
+            {loading ? (
+              <div className="space-y-3">
+                <Skeleton className="h-12 w-full" />
+                <Skeleton className="h-12 w-full" />
+              </div>
+            ) : profile ? (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
+                <div className="p-3 rounded-lg bg-muted/30 border border-border/60">
+                  <p className="text-xs text-muted-foreground">Full Name</p>
+                  <p className="font-semibold mt-0.5">{profile.name}</p>
+                </div>
+                <div className="p-3 rounded-lg bg-muted/30 border border-border/60">
+                  <p className="text-xs text-muted-foreground">Employee Number</p>
+                  <p className="font-mono font-semibold text-primary mt-0.5">{profile.employeeNumber || `EMP-${profile.id}`}</p>
+                </div>
+                <div className="p-3 rounded-lg bg-muted/30 border border-border/60">
+                  <p className="text-xs text-muted-foreground flex items-center gap-1"><Building2 className="h-3 w-3" /> Division</p>
+                  <p className="font-medium mt-0.5">{profile.divisionName || "—"}</p>
+                </div>
+                <div className="p-3 rounded-lg bg-muted/30 border border-border/60">
+                  <p className="text-xs text-muted-foreground flex items-center gap-1"><Briefcase className="h-3 w-3" /> Position &amp; Grade</p>
+                  <p className="font-medium mt-0.5">{profile.positionTitle || "Officer"} {profile.gradeLevel ? `(${profile.gradeLevel})` : ""}</p>
+                </div>
+              </div>
+            ) : (
+              <p className="text-sm text-muted-foreground">
+                Signed in as <strong>{user?.email}</strong>. Your HR master profile is not linked yet — contact HR if needed.
+              </p>
+            )}
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base">Quick Self-Service</CardTitle>
+            <CardDescription>Direct shortcuts to daily tools</CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-2">
+            <Button variant="default" className="w-full justify-between" onClick={() => setLocation("/attendance")}>
+              <span className="flex items-center gap-2"><Timer className="h-4 w-4" /> Clock In / Out</span>
+              <ChevronRight className="h-4 w-4" />
+            </Button>
+            <Button variant="outline" className="w-full justify-between" onClick={() => setLocation("/kiosk")}>
+              <span className="flex items-center gap-2"><ScanFace className="h-4 w-4 text-primary" /> Attendance Kiosk</span>
+              <ChevronRight className="h-4 w-4" />
+            </Button>
+            <Button variant="outline" className="w-full justify-between" onClick={() => setLocation("/leave")}>
+              <span className="flex items-center gap-2"><Calendar className="h-4 w-4 text-emerald-600" /> Leave &amp; Balances</span>
+              <ChevronRight className="h-4 w-4" />
+            </Button>
+            <Button variant="outline" className="w-full justify-between" onClick={() => setLocation("/account")}>
+              <span className="flex items-center gap-2"><UserCircle className="h-4 w-4 text-blue-600" /> My Profile &amp; Account</span>
+              <ChevronRight className="h-4 w-4" />
+            </Button>
+          </CardContent>
+        </Card>
+      </div>
+    </div>
+  );
+}
+
 // ─── MAIN DASHBOARD (ROLE-AWARE) ───────────────────────────────────────────
 
 export default function DashboardPage() {
   const { agencyId, token } = useAuth();
-  const { isAdmin, isHR, isExecutive, isHiringManager } = useRole();
+  const { isAdmin, isHR, isExecutive, isHiringManager, isApplicant } = useRole();
   const [predictEnabled, setPredictEnabled] = useState(false);
   const [, setLocation] = useLocation();
   const [drilldown, setDrilldown] = useState<{ metric: DrilldownMetric; params?: Record<string, string | number> } | null>(null);
@@ -348,11 +515,19 @@ export default function DashboardPage() {
     return () => controller.abort();
   }, [agencyId, drilldown, isStaffRole, token]);
 
-  // Render role-tailored view for applicants
-  if (!isStaffRole) {
+  // Render role-tailored view for applicants vs regular employees
+  if (isApplicant) {
     return (
       <AppLayout>
         <ApplicantDashboardView />
+      </AppLayout>
+    );
+  }
+
+  if (!isStaffRole) {
+    return (
+      <AppLayout>
+        <EmployeeDashboardView />
       </AppLayout>
     );
   }
@@ -361,9 +536,19 @@ export default function DashboardPage() {
   return (
     <AppLayout>
       <div className="p-6 max-w-7xl mx-auto space-y-6">
-        <div>
-          <h1 className="text-2xl font-bold text-foreground" data-testid="heading-dashboard">Executive Dashboard</h1>
-          <p className="text-muted-foreground text-sm mt-1">Statutory workforce, capacity, and recruitment metrics</p>
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h1 className="text-2xl font-bold text-foreground" data-testid="heading-dashboard">Executive Dashboard</h1>
+            <p className="text-muted-foreground text-sm mt-1">Statutory workforce, capacity, and recruitment metrics</p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button size="sm" variant="outline" onClick={() => setLocation("/attendance")} className="gap-1.5 text-xs">
+              <Timer className="h-3.5 w-3.5" /> Register Attendance
+            </Button>
+            <Button size="sm" variant="default" onClick={() => setLocation("/kiosk")} className="gap-1.5 text-xs">
+              <ScanFace className="h-3.5 w-3.5" /> Open Kiosk
+            </Button>
+          </div>
         </div>
 
         <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4">

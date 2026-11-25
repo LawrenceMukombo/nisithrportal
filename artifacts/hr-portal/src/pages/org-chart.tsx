@@ -634,7 +634,9 @@ export default function OrgChartPage() {
   const { data, isLoading } = useQuery<OrgChartData>({
     queryKey: ["/api/org-chart"],
     queryFn: async () => {
-      const res = await fetch("/api/org-chart");
+      const res = await fetch("/api/org-chart", {
+        headers: { ...getAuthHeader() },
+      });
       if (!res.ok) throw new Error("Failed to load org chart");
       return res.json();
     },

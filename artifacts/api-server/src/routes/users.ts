@@ -479,7 +479,15 @@ router.delete("/users/:id", authMiddleware, requireRole("admin"), async (req, re
     }
   }
 
-  await db.delete(usersTable).where(eq(usersTable.id, id));
+  // Non-destructive soft-deactivation + immediate session revocation (preserves audit trail & referential integrity)
+  await db
+    .update(usersTable)
+    .set({
+      status: "inactive",
+      tokenVersion: (existing.tokenVersion ?? 0) + 1,
+      updatedAt: new Date(),
+    })
+    .where(eq(usersTable.id, id));
 
   await writeAuditLog({
     performedById: req.user?.userId ?? null,
@@ -488,7 +496,7 @@ router.delete("/users/:id", authMiddleware, requireRole("admin"), async (req, re
     targetEmail: existing.email,
     actionType: "user_delete",
     outcome: "success",
-    details: { deletedName: existing.name, deletedEmail: existing.email },
+    details: { deactivatedName: existing.name, deactivatedEmail: existing.email, softDelete: true },
     agencyId: agencyId ?? null,
   });
 

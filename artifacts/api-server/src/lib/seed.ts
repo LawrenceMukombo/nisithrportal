@@ -1195,9 +1195,9 @@ export async function ensureAdminUserExists(): Promise<void> {
       logger.info({ agencyId: agency.id }, "ensureAdminUserExists: created default agency");
     }
 
-    // 3. Upsert admin@nisit.gov.pg with known credentials, active status, and reset lockouts
+    // 3. Upsert admin@nisit.gov.pg with active status; never hardcode credentials
     const ADMIN_EMAIL = "admin@nisit.gov.pg";
-    const adminPasswordHash = await bcrypt.hash("Admin123!", 10);
+    const bootstrapPassword = process.env.ADMIN_BOOTSTRAP_PASSWORD?.trim();
 
     const existingAdmins = await db
       .select()
@@ -1205,6 +1205,14 @@ export async function ensureAdminUserExists(): Promise<void> {
       .where(sql`LOWER(TRIM(${usersTable.email})) = ${ADMIN_EMAIL}`);
 
     if (existingAdmins.length === 0) {
+      if (!bootstrapPassword) {
+        logger.warn(
+          { email: ADMIN_EMAIL },
+          "ensureAdminUserExists: ADMIN_BOOTSTRAP_PASSWORD is not set — skipping creation of default admin user"
+        );
+        return;
+      }
+      const adminPasswordHash = await bcrypt.hash(bootstrapPassword, 10);
       await db.insert(usersTable).values({
         name: "NISIT Administrator",
         email: ADMIN_EMAIL,
@@ -1227,9 +1235,9 @@ export async function ensureAdminUserExists(): Promise<void> {
         lockedUntil: null,
         updatedAt: new Date(),
       };
-      // Only set passwordHash if the existing admin record has no password hash
-      if (!adminUser.passwordHash) {
-        updateData.passwordHash = adminPasswordHash;
+      // Only set passwordHash if the existing admin record has no password hash and bootstrap password is provided
+      if (!adminUser.passwordHash && bootstrapPassword) {
+        updateData.passwordHash = await bcrypt.hash(bootstrapPassword, 10);
       }
       await db
         .update(usersTable)
@@ -1271,16 +1279,19 @@ export async function ensureAdminUserExists(): Promise<void> {
       { name: "Director General (Executive)", email: "director@nisit.gov.pg", roleId: execRole?.id || adminRole.id },
     ];
 
+    const bootstrapHash = bootstrapPassword ? await bcrypt.hash(bootstrapPassword, 10) : null;
+
     for (const acc of secondaryAccounts) {
       const existing = await db
         .select()
         .from(usersTable)
         .where(sql`LOWER(TRIM(${usersTable.email})) = ${acc.email.toLowerCase()}`);
       if (existing.length === 0) {
+        if (!bootstrapHash) continue;
         await db.insert(usersTable).values({
           name: acc.name,
           email: acc.email,
-          passwordHash: adminPasswordHash,
+          passwordHash: bootstrapHash,
           agencyId: agency.id,
           roleId: acc.roleId,
           status: "active",
@@ -1293,8 +1304,10 @@ export async function ensureAdminUserExists(): Promise<void> {
           status: "active",
           failedLoginAttempts: 0,
           lockedUntil: null,
-          passwordHash: adminPasswordHash,
         };
+        if (!existing[0].passwordHash && bootstrapHash) {
+          updateData.passwordHash = bootstrapHash;
+        }
         await db
           .update(usersTable)
           .set(updateData)

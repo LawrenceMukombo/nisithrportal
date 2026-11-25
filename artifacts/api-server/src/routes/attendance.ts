@@ -1,10 +1,11 @@
 import { Router, type IRouter } from "express";
 import { eq, and, desc, sql, gte, lte, or } from "drizzle-orm";
-import { db, attendanceRecordsTable, employeesTable, geofenceZonesTable, clockingDevicesTable, departmentsTable, positionsTable } from "@workspace/db";
+import { db, attendanceRecordsTable, employeesTable, geofenceZonesTable, clockingDevicesTable, departmentsTable, positionsTable, agenciesTable } from "@workspace/db";
 import { authMiddleware, optionalAuth, requireRole, parseIntParam } from "../middlewares/auth";
 import { canManageEmployee, currentEmployeeId, hasSensitiveReadAccess } from "../lib/employee-access";
 import { getTenantAgencyId } from "../middlewares/tenant";
 import { logger } from "../lib/logger";
+import { writeAuditLog } from "../lib/audit";
 import {
   getPngTodayDateStr,
   getPngLateMinutes,
@@ -13,6 +14,130 @@ import {
 } from "../lib/timezone";
 
 const router: IRouter = Router();
+
+export const DEFAULT_KIOSK_PUNCH_METHODS = {
+  card: false,
+  face: true,
+  fingerprint: true,
+  iris: false,
+  pin: true,
+  qr: false,
+} as const;
+
+type PunchMethodKey = keyof typeof DEFAULT_KIOSK_PUNCH_METHODS;
+const PUNCH_METHOD_KEYS: PunchMethodKey[] = ["card", "face", "fingerprint", "iris", "pin", "qr"];
+
+// GET /api/clocking/punch-methods - Read enabled kiosk punch methods (non-PII station config)
+router.get("/clocking/punch-methods", optionalAuth, async (req, res): Promise<void> => {
+  try {
+    const agencyId = getTenantAgencyId(req);
+    const [agency] = agencyId != null
+      ? await db.select().from(agenciesTable).where(eq(agenciesTable.id, agencyId)).limit(1)
+      : await db.select().from(agenciesTable).limit(1);
+
+    const cfg = (agency?.configuration as Record<string, any> | null) ?? {};
+    const saved = (cfg.kioskPunchMethods as Record<string, unknown> | undefined) ?? {};
+    const methods: Record<PunchMethodKey, boolean> = {
+      card: typeof saved.card === "boolean" ? saved.card : DEFAULT_KIOSK_PUNCH_METHODS.card,
+      face: typeof saved.face === "boolean" ? saved.face : DEFAULT_KIOSK_PUNCH_METHODS.face,
+      fingerprint: typeof saved.fingerprint === "boolean" ? saved.fingerprint : DEFAULT_KIOSK_PUNCH_METHODS.fingerprint,
+      iris: typeof saved.iris === "boolean" ? saved.iris : DEFAULT_KIOSK_PUNCH_METHODS.iris,
+      pin: typeof saved.pin === "boolean" ? saved.pin : DEFAULT_KIOSK_PUNCH_METHODS.pin,
+      qr: typeof saved.qr === "boolean" ? saved.qr : DEFAULT_KIOSK_PUNCH_METHODS.qr,
+    };
+
+    res.json({ methods });
+  } catch (err) {
+    logger.error({ err }, "Failed to load kiosk punch methods");
+    res.json({ methods: { ...DEFAULT_KIOSK_PUNCH_METHODS } });
+  }
+});
+
+// PUT /api/clocking/punch-methods - Admin/HR enable or disable kiosk punch methods
+router.put("/clocking/punch-methods", authMiddleware, requireRole("admin", "hr_officer"), async (req, res): Promise<void> => {
+  try {
+    const raw = (req.body?.methods ?? req.body) as Record<string, unknown>;
+    if (!raw || typeof raw !== "object") {
+      res.status(400).json({ error: "Invalid punch methods configuration payload" });
+      return;
+    }
+
+    const agencyId = getTenantAgencyId(req);
+    const [agency] = agencyId != null
+      ? await db.select().from(agenciesTable).where(eq(agenciesTable.id, agencyId)).limit(1)
+      : await db.select().from(agenciesTable).limit(1);
+
+    if (!agency) {
+      res.status(404).json({ error: "Agency configuration record not found" });
+      return;
+    }
+
+    const existingCfg = (agency.configuration as Record<string, any> | null) ?? {};
+    const existingSaved = (existingCfg.kioskPunchMethods as Record<string, unknown> | undefined) ?? {};
+
+    const nextMethods: Record<PunchMethodKey, boolean> = { ...DEFAULT_KIOSK_PUNCH_METHODS };
+    for (const key of PUNCH_METHOD_KEYS) {
+      if (typeof raw[key] === "boolean") {
+        nextMethods[key] = raw[key] as boolean;
+      } else if (typeof existingSaved[key] === "boolean") {
+        nextMethods[key] = existingSaved[key] as boolean;
+      }
+    }
+
+    if (!PUNCH_METHOD_KEYS.some((k) => nextMethods[k])) {
+      res.status(400).json({ error: "At least one punch method must remain enabled." });
+      return;
+    }
+
+    await db
+      .update(agenciesTable)
+      .set({
+        configuration: { ...existingCfg, kioskPunchMethods: nextMethods },
+        updatedAt: new Date(),
+      })
+      .where(eq(agenciesTable.id, agency.id));
+
+    await writeAuditLog({
+      performedById: req.user?.userId ?? null,
+      performedByEmail: req.user?.email ?? null,
+      actionType: "permissions_change",
+      outcome: "success",
+      details: { setting: "kioskPunchMethods", methods: nextMethods },
+      agencyId: agency.id,
+    });
+
+    res.json({ success: true, methods: nextMethods });
+  } catch (err) {
+    logger.error({ err }, "Failed to update kiosk punch methods");
+    res.status(500).json({ error: "Failed to save punch methods configuration" });
+  }
+});
+
+async function resolveRegisteredKioskDevice(req: import("express").Request) {
+  const deviceKey = (req.headers["x-device-key"] as string | undefined)?.trim();
+  if (!deviceKey) return null;
+  const [device] = await db
+    .select()
+    .from(clockingDevicesTable)
+    .where(and(eq(clockingDevicesTable.apiKey, deviceKey), eq(clockingDevicesTable.status, "active")))
+    .limit(1);
+  return device ?? null;
+}
+
+async function authorizeStaffOrKiosk(
+  req: import("express").Request,
+  res: import("express").Response
+): Promise<{ agencyId: number | null; deviceName?: string } | null> {
+  const device = await resolveRegisteredKioskDevice(req);
+  if (device) {
+    return { agencyId: device.agencyId, deviceName: device.name };
+  }
+  await new Promise<void>((resolve) => {
+    authMiddleware(req, res, () => resolve());
+  });
+  if (res.headersSent) return null;
+  return { agencyId: getTenantAgencyId(req) };
+}
 
 // GET /api/attendance - List attendance records
 router.get("/attendance", authMiddleware, async (req, res): Promise<void> => {
@@ -665,7 +790,7 @@ router.post("/clocking/staff-verify", optionalAuth, async (req, res): Promise<vo
 });
 
 // POST /api/clocking/staff-enroll - Enroll or update officer RFID card, PIN, and biometric flags
-router.post("/clocking/staff-enroll", optionalAuth, async (req, res): Promise<void> => {
+router.post("/clocking/staff-enroll", authMiddleware, requireRole("admin", "hr_officer"), async (req, res): Promise<void> => {
   try {
     const { employeeId, rfidCardNumber, attendancePin, biometricsEnrolled } = req.body;
     const numId = parseInt(String(employeeId), 10);
@@ -714,13 +839,15 @@ router.post("/clocking/staff-enroll", optionalAuth, async (req, res): Promise<vo
     });
   } catch (err: any) {
     logger.error({ err }, "staff-enroll failed");
-    res.status(500).json({ error: "Failed to enroll staff credentials", message: err?.message });
+    res.status(500).json({ error: "Failed to enroll staff credentials" });
   }
 });
 
-// POST /api/clocking/staff-punch - Execute and register biometric, card, PIN, or facial punch
-router.post("/clocking/staff-punch", optionalAuth, async (req, res): Promise<void> => {
+// POST /api/clocking/staff-punch - Execute and register biometric, PIN, or facial punch
+router.post("/clocking/staff-punch", async (req, res): Promise<void> => {
   try {
+    const authCtx = await authorizeStaffOrKiosk(req, res);
+    if (!authCtx) return;
     const { identifier, method = "smart_card", action, kioskLocation, notes } = req.body;
     const cleanId = String(identifier || "").trim();
     if (!cleanId) {
@@ -897,14 +1024,22 @@ router.post("/clocking/staff-punch", optionalAuth, async (req, res): Promise<voi
     }
   } catch (err: any) {
     logger.error({ err }, "staff-punch failed");
-    res.status(500).json({ error: "Failed to record staff punch", message: err?.message });
+    res.status(500).json({ error: "Failed to record staff punch" });
   }
 });
 
-// GET /api/attendance/live-presence - Real-time presence board for all staff
-router.get("/attendance/live-presence", optionalAuth, async (_req, res): Promise<void> => {
+// GET /api/attendance/live-presence - Real-time presence board for authenticated staff or registered kiosk
+router.get("/attendance/live-presence", async (req, res): Promise<void> => {
   try {
+    const authCtx = await authorizeStaffOrKiosk(req, res);
+    if (!authCtx) return;
+
     const todayStr = getPngTodayDateStr();
+    const empConditions = [eq(employeesTable.status, "active")];
+    if (authCtx.agencyId != null) {
+      empConditions.push(eq(employeesTable.agencyId, authCtx.agencyId));
+    }
+
     const employees = await db
       .select({
         id: employeesTable.id,
@@ -918,7 +1053,7 @@ router.get("/attendance/live-presence", optionalAuth, async (_req, res): Promise
         punctualityScore: employeesTable.punctualityScore,
       })
       .from(employeesTable)
-      .where(eq(employeesTable.status, "active"));
+      .where(and(...empConditions));
 
     const todayRecords = await db
       .select()
@@ -994,9 +1129,13 @@ router.get("/attendance/live-presence", optionalAuth, async (_req, res): Promise
   }
 });
 
-// GET /api/clocking/staff-roster - Active personnel roster for biometric enrollment and turnstile verification
-router.get("/clocking/staff-roster", optionalAuth, async (_req, res): Promise<void> => {
+// GET /api/clocking/staff-roster - Active personnel roster for biometric enrollment (HR/Admin only; never returns plaintext PIN)
+router.get("/clocking/staff-roster", authMiddleware, requireRole("admin", "hr_officer"), async (req, res): Promise<void> => {
   try {
+    const agencyId = getTenantAgencyId(req);
+    const conditions = [eq(employeesTable.status, "active")];
+    if (agencyId != null) conditions.push(eq(employeesTable.agencyId, agencyId));
+
     const list = await db
       .select({
         id: employeesTable.id,
@@ -1014,10 +1153,15 @@ router.get("/clocking/staff-roster", optionalAuth, async (_req, res): Promise<vo
       .from(employeesTable)
       .leftJoin(departmentsTable, eq(employeesTable.departmentId, departmentsTable.id))
       .leftJoin(positionsTable, eq(employeesTable.positionId, positionsTable.id))
-      .where(eq(employeesTable.status, "active"))
+      .where(and(...conditions))
       .orderBy(employeesTable.name);
 
-    res.json(list);
+    const sanitized = list.map(({ attendancePin, ...rest }) => ({
+      ...rest,
+      hasAttendancePin: Boolean(attendancePin),
+    }));
+
+    res.json(sanitized);
   } catch (err: any) {
     logger.error({ err }, "staff-roster failed");
     res.status(500).json({ error: "Failed to fetch staff roster" });

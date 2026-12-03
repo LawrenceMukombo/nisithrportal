@@ -2,6 +2,7 @@ import { useState, useEffect, useMemo } from "react";
 import { useLocation, Link, useRoute } from "wouter";
 import { ArrowLeft, UserPlus, Edit3, ExternalLink, ShieldCheck, HeartHandshake, Briefcase, User, MapPin } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
+import { SearchableSelect } from "@/components/ui/searchable-select";
 import {
   useGetDepartments,
   useGetPositions,
@@ -153,6 +154,40 @@ export default function EmployeeFormPage() {
     }
     return GRADE_OPTIONS;
   }, [existingEmp]);
+
+  const divisionSelectOptions = useMemo(
+    () =>
+      departments.map((d) => ({
+        value: String(d.id),
+        label: d.name,
+        searchTerms: `${d.name} ${(d as any).code || ""}`,
+      })),
+    [departments]
+  );
+
+  const positionSelectOptions = useMemo(
+    () =>
+      positions.map((p) => ({
+        value: String(p.id),
+        label: `${p.title}${(p as any).positionCode ? ` (${(p as any).positionCode})` : ""}`,
+        searchTerms: `${p.title} ${(p as any).positionCode || ""} ${(p as any).gradeLevel || ""}`,
+      })),
+    [positions]
+  );
+
+  const supervisorSelectOptions = useMemo(
+    () => [
+      { value: "none", label: "— No Supervisor Assigned —", searchTerms: "none clear unassigned" },
+      ...existingEmployees
+        .filter((e) => !isEdit || e.id !== employeeId)
+        .map((e) => ({
+          value: String(e.id),
+          label: `${e.name} (${e.employeeNumber || `EMP-${e.id}`})`,
+          searchTerms: `${e.name} ${e.employeeNumber || ""} ${e.email || ""} ${e.gradeLevel || ""}`,
+        })),
+    ],
+    [existingEmployees, isEdit, employeeId]
+  );
 
   const form = useForm<EmployeeMasterFormValues>({
     resolver: zodResolver(employeeMasterFormSchema),
@@ -637,22 +672,15 @@ export default function EmployeeFormPage() {
                     render={({ field }) => (
                       <FormItem>
                         <FormLabel>Division *</FormLabel>
-                        <Select
-                          key={`dept-${departments.length}-${field.value || "empty"}`}
-                          onValueChange={field.onChange}
-                          value={field.value || ""}
-                        >
-                          <FormControl>
-                            <SelectTrigger>
-                              <SelectValue placeholder="Select Division" />
-                            </SelectTrigger>
-                          </FormControl>
-                          <SelectContent>
-                            {departments.map((d) => (
-                              <SelectItem key={d.id} value={String(d.id)}>{d.name}</SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
+                        <FormControl>
+                          <SearchableSelect
+                            value={field.value || ""}
+                            onValueChange={field.onChange}
+                            options={divisionSelectOptions}
+                            placeholder="Select Division"
+                            searchPlaceholder="Search divisions..."
+                          />
+                        </FormControl>
                         <FormMessage />
                       </FormItem>
                     )}
@@ -663,22 +691,15 @@ export default function EmployeeFormPage() {
                     render={({ field }) => (
                       <FormItem>
                         <FormLabel>Established Position *</FormLabel>
-                        <Select
-                          key={`pos-${positions.length}-${field.value || "empty"}`}
-                          onValueChange={field.onChange}
-                          value={field.value || ""}
-                        >
-                          <FormControl>
-                            <SelectTrigger>
-                              <SelectValue placeholder="Select Position" />
-                            </SelectTrigger>
-                          </FormControl>
-                          <SelectContent>
-                            {positions.map((p) => (
-                              <SelectItem key={p.id} value={String(p.id)}>{p.title}</SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
+                        <FormControl>
+                          <SearchableSelect
+                            value={field.value || ""}
+                            onValueChange={field.onChange}
+                            options={positionSelectOptions}
+                            placeholder="Select Position"
+                            searchPlaceholder="Search positions by title, code, or grade..."
+                          />
+                        </FormControl>
                         <FormMessage />
                       </FormItem>
                     )}
@@ -692,22 +713,15 @@ export default function EmployeeFormPage() {
                     render={({ field }) => (
                       <FormItem>
                         <FormLabel>Public Service Grade</FormLabel>
-                        <Select
-                          key={`grade-${gradeOptions.length}-${field.value || "Grade 10"}`}
-                          onValueChange={field.onChange}
-                          value={field.value || "Grade 10"}
-                        >
-                          <FormControl>
-                            <SelectTrigger>
-                              <SelectValue placeholder="Select Grade" />
-                            </SelectTrigger>
-                          </FormControl>
-                          <SelectContent>
-                            {gradeOptions.map((g) => (
-                              <SelectItem key={g.value} value={g.value}>{g.label}</SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
+                        <FormControl>
+                          <SearchableSelect
+                            value={field.value || "Grade 10"}
+                            onValueChange={field.onChange}
+                            options={gradeOptions}
+                            placeholder="Select Grade"
+                            searchPlaceholder="Search grade level..."
+                          />
+                        </FormControl>
                         <FormMessage />
                       </FormItem>
                     )}
@@ -718,27 +732,15 @@ export default function EmployeeFormPage() {
                     render={({ field }) => (
                       <FormItem>
                         <FormLabel>Reporting Supervisor</FormLabel>
-                        <Select
-                          key={`sup-${existingEmployees.length}-${field.value || "none"}`}
-                          onValueChange={(v) => field.onChange(v === "none" ? "" : v)}
-                          value={field.value || "none"}
-                        >
-                          <FormControl>
-                            <SelectTrigger>
-                              <SelectValue placeholder="Select Supervisor" />
-                            </SelectTrigger>
-                          </FormControl>
-                          <SelectContent>
-                            <SelectItem value="none">— No Supervisor Assigned —</SelectItem>
-                            {existingEmployees
-                              .filter((e) => !isEdit || e.id !== employeeId)
-                              .map((e) => (
-                                <SelectItem key={e.id} value={String(e.id)}>
-                                  {e.name} ({e.employeeNumber || `EMP-${e.id}`})
-                                </SelectItem>
-                              ))}
-                          </SelectContent>
-                        </Select>
+                        <FormControl>
+                          <SearchableSelect
+                            value={field.value || "none"}
+                            onValueChange={(v) => field.onChange(v === "none" ? "" : v)}
+                            options={supervisorSelectOptions}
+                            placeholder="Select Supervisor"
+                            searchPlaceholder="Search supervisor by name or ID..."
+                          />
+                        </FormControl>
                         <FormMessage />
                       </FormItem>
                     )}

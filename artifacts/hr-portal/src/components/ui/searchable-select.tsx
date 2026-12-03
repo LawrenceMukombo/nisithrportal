@@ -74,7 +74,10 @@ export function SearchableSelect({
       >
         <Command>
           <CommandInput placeholder={searchPlaceholder} />
-          <CommandList className="max-h-64 overflow-y-auto">
+          <CommandList
+            onWheel={(e) => e.stopPropagation()}
+            className="max-h-64 overflow-y-auto overscroll-contain"
+          >
             <CommandEmpty>{emptyMessage}</CommandEmpty>
             <CommandGroup>
               {options.map((option) => (

@@ -185,10 +185,15 @@ export default function AccountPage() {
       if (data.employee) {
         setEmployeeProfile((prev) => ({ ...(prev ?? data.employee), ...data.employee }));
       }
+      const changedCount = Array.isArray(data.changedFields)
+        ? data.changedFields.length
+        : data.changedFields && typeof data.changedFields === "object"
+          ? Object.keys(data.changedFields).length
+          : 0;
       toast({
         title: "Personal details updated",
-        description: data.changedFields?.length
-          ? `Updated ${data.changedFields.length} field(s). Change recorded in the audit log.`
+        description: changedCount > 0
+          ? `Updated ${changedCount} field(s). Change recorded in the audit log.`
           : "No changes were detected.",
       });
       loadMyActivity();
@@ -658,8 +663,11 @@ export default function AccountPage() {
                         </div>
                         {item.details && (
                           <p className="text-muted-foreground truncate">
-                            {item.actionType === "employee_self_update" && Array.isArray((item.details as Record<string, unknown>).changedFields)
-                              ? `Updated fields: ${((item.details as Record<string, unknown>).changedFields as string[]).join(", ")}`
+                            {item.actionType === "employee_self_update" && (item.details as Record<string, unknown>).changedFields
+                              ? `Updated fields: ${(Array.isArray((item.details as Record<string, unknown>).changedFields)
+                                  ? ((item.details as Record<string, unknown>).changedFields as string[])
+                                  : Object.keys((item.details as Record<string, unknown>).changedFields as Record<string, unknown>)
+                                ).join(", ")}`
                               : item.actionType === "employee_attendance_punch"
                                 ? `${String((item.details as Record<string, unknown>).punchType ?? "punch")} · ${String((item.details as Record<string, unknown>).location ?? "")}`
                                 : item.actionType === "employee_leave_request"

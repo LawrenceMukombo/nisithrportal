@@ -228,7 +228,7 @@ router.get("/employees/me/activity", authMiddleware, async (req, res): Promise<v
 });
 
 // GET /api/employees - List employees with advanced filters & search
-router.get("/employees", authMiddleware, requireRole("admin", "hr_officer", "executive", "hiring_manager"), async (req, res): Promise<void> => {
+router.get("/employees", authMiddleware, requireRole("admin", "hr_manager", "hr_officer", "executive", "hiring_manager"), async (req, res): Promise<void> => {
   try {
     const { department_id, position_id, status, grade_level, employment_type, q } = req.query as Record<string, string | undefined>;
     const conditions = [];
@@ -329,7 +329,7 @@ router.get("/employees", authMiddleware, requireRole("admin", "hr_officer", "exe
 });
 
 // POST /api/employees - Create employee master record
-router.post("/employees", authMiddleware, requireRole("admin", "hr_officer"), async (req, res): Promise<void> => {
+router.post("/employees", authMiddleware, requireRole("admin", "hr_manager", "hr_officer"), async (req, res): Promise<void> => {
   try {
     const agencyId = getTenantAgencyId(req) ?? req.body.agencyId ?? 1;
     const {
@@ -787,7 +787,7 @@ async function handleUpdateEmployee(req: any, res: any): Promise<void> {
 }
 
 // PATCH & PUT /api/employees/:id - Update employee master record
-router.patch("/employees/:id", authMiddleware, requireRole("admin", "hr_officer"), handleUpdateEmployee);
-router.put("/employees/:id", authMiddleware, requireRole("admin", "hr_officer"), handleUpdateEmployee);
+router.patch("/employees/:id", authMiddleware, requireRole("admin", "hr_manager", "hr_officer"), handleUpdateEmployee);
+router.put("/employees/:id", authMiddleware, requireRole("admin", "hr_manager", "hr_officer"), handleUpdateEmployee);
 
 export default router;

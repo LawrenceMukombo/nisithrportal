@@ -1,6 +1,7 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { useLocation, Link, useRoute } from "wouter";
 import { ArrowLeft, UserPlus, Edit3, ExternalLink, ShieldCheck, HeartHandshake, Briefcase, User, MapPin } from "lucide-react";
+import { Skeleton } from "@/components/ui/skeleton";
 import {
   useGetDepartments,
   useGetPositions,
@@ -37,6 +38,31 @@ import {
 import { useQueryClient } from "@tanstack/react-query";
 import { Badge } from "@/components/ui/badge";
 import { getAuthHeader } from "@/lib/api-config";
+
+const GRADE_OPTIONS = [
+  { value: "Grade 6", label: "Grade 6 (Junior Support)" },
+  { value: "Grade 7", label: "Grade 7 (Support)" },
+  { value: "Grade 8", label: "Grade 8 (Support)" },
+  { value: "Grade 9", label: "Grade 9 (Assistant Officer)" },
+  { value: "Grade 10", label: "Grade 10 (Officer)" },
+  { value: "Grade 11", label: "Grade 11 (Officer)" },
+  { value: "Grade 12", label: "Grade 12 (Senior Officer)" },
+  { value: "Grade 13", label: "Grade 13 (Senior Technical Officer)" },
+  { value: "Grade 14", label: "Grade 14 (Principal / Specialist)" },
+  { value: "Grade 15", label: "Grade 15 (Senior Specialist)" },
+  { value: "Grade 16", label: "Grade 16 (Branch Manager)" },
+  { value: "Grade 17", label: "Grade 17 (Senior Manager)" },
+  { value: "Grade 18", label: "Grade 18 (Division Head / Director)" },
+  { value: "Grade 19", label: "Grade 19 (Deputy Director General)" },
+  { value: "Grade 20", label: "Grade 20 (Director General / CEO)" },
+];
+
+function normalizeOptionCase(value: string | null | undefined, allowed: string[]): string {
+  if (!value) return "";
+  const trimmed = value.trim();
+  const match = allowed.find((opt) => opt.toLowerCase() === trimmed.toLowerCase());
+  return match ?? trimmed;
+}
 
 const maximumEmployableDateOfBirth = () => {
   const date = new Date();
@@ -114,9 +140,19 @@ export default function EmployeeFormPage() {
   });
   const existingEmployees = Array.isArray(rawEmployees) ? (rawEmployees as any[]) : [];
 
-  const { data: existingEmp } = useGetEmployee(employeeId, {
+  const { data: existingEmp, isLoading: loadingExistingEmp } = useGetEmployee(employeeId, {
     query: { enabled: isEdit && !!employeeId, queryKey: getGetEmployeeQueryKey(employeeId) },
   });
+
+  const [formReady, setFormReady] = useState(!isEdit);
+
+  const gradeOptions = useMemo(() => {
+    const currentGrade = (existingEmp as any)?.gradeLevel?.trim();
+    if (currentGrade && !GRADE_OPTIONS.some((g) => g.value === currentGrade)) {
+      return [...GRADE_OPTIONS, { value: currentGrade, label: currentGrade }];
+    }
+    return GRADE_OPTIONS;
+  }, [existingEmp]);
 
   const form = useForm<EmployeeMasterFormValues>({
     resolver: zodResolver(employeeMasterFormSchema),
@@ -152,15 +188,19 @@ export default function EmployeeFormPage() {
   });
 
   useEffect(() => {
-    if (isEdit && existingEmp) {
+    if (!isEdit) {
+      setFormReady(true);
+      return;
+    }
+    if (existingEmp) {
       const emp = existingEmp as any;
       form.reset({
         name: emp.name ?? "",
         email: emp.email ?? "",
         phone: emp.phone ?? "",
         dateOfBirth: emp.dateOfBirth ? String(emp.dateOfBirth).slice(0, 10) : "",
-        gender: emp.gender ?? "",
-        maritalStatus: emp.maritalStatus ?? "",
+        gender: normalizeOptionCase(emp.gender, ["Male", "Female", "Other"]),
+        maritalStatus: normalizeOptionCase(emp.maritalStatus, ["Single", "Married", "Divorced", "Widowed"]),
         nationalId: emp.nationalId ?? "",
         passportNumber: emp.passportNumber ?? "",
         residentialAddress: emp.residentialAddress ?? "",
@@ -183,6 +223,7 @@ export default function EmployeeFormPage() {
         probationEndDate: emp.probationEndDate ? String(emp.probationEndDate).slice(0, 10) : "",
         status: emp.status ?? "active",
       });
+      setFormReady(true);
     }
   }, [isEdit, existingEmp, form]);
 
@@ -221,6 +262,7 @@ export default function EmployeeFormPage() {
       }
 
       await queryClient.invalidateQueries({ queryKey: getGetEmployeesQueryKey() });
+      await queryClient.invalidateQueries({ queryKey: ["/api/org-chart"] });
       if (isEdit) {
         await queryClient.invalidateQueries({ queryKey: getGetEmployeeQueryKey(employeeId) });
       }
@@ -288,6 +330,20 @@ export default function EmployeeFormPage() {
           </div>
         )}
 
+        {isEdit && (loadingExistingEmp || !formReady) ? (
+          <Card>
+            <CardContent className="p-6 space-y-4">
+              <Skeleton className="h-6 w-56" />
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <Skeleton className="h-10 w-full" />
+                <Skeleton className="h-10 w-full" />
+                <Skeleton className="h-10 w-full" />
+                <Skeleton className="h-10 w-full" />
+              </div>
+              <Skeleton className="h-10 w-full" />
+            </CardContent>
+          </Card>
+        ) : (
         <Form {...form}>
           <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-6">
             {/* Section 1: Personal Demographics */}
@@ -328,7 +384,20 @@ export default function EmployeeFormPage() {
                   />
                 </div>
 
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+                  <FormField
+                    control={form.control}
+                    name="passportNumber"
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>Passport Number</FormLabel>
+                        <FormControl>
+                          <Input placeholder="Optional" {...field} />
+                        </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
                   <FormField
                     control={form.control}
                     name="dateOfBirth"
@@ -456,6 +525,35 @@ export default function EmployeeFormPage() {
                     )}
                   />
                 </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <FormField
+                    control={form.control}
+                    name="city"
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>City / Town</FormLabel>
+                        <FormControl>
+                          <Input placeholder="e.g. Port Moresby" {...field} />
+                        </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                  <FormField
+                    control={form.control}
+                    name="province"
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>Province</FormLabel>
+                        <FormControl>
+                          <Input placeholder="e.g. National Capital District" {...field} />
+                        </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                </div>
               </CardContent>
             </Card>
 
@@ -508,6 +606,19 @@ export default function EmployeeFormPage() {
                     )}
                   />
                 </div>
+                <FormField
+                  control={form.control}
+                  name="emergencyContactAddress"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>Emergency Contact Address</FormLabel>
+                      <FormControl>
+                        <Input placeholder="e.g. Section 42, Lot 10, Boroko" {...field} />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
               </CardContent>
             </Card>
 
@@ -526,7 +637,11 @@ export default function EmployeeFormPage() {
                     render={({ field }) => (
                       <FormItem>
                         <FormLabel>Division *</FormLabel>
-                        <Select onValueChange={field.onChange} value={field.value || ""}>
+                        <Select
+                          key={`dept-${departments.length}-${field.value || "empty"}`}
+                          onValueChange={field.onChange}
+                          value={field.value || ""}
+                        >
                           <FormControl>
                             <SelectTrigger>
                               <SelectValue placeholder="Select Division" />
@@ -548,7 +663,11 @@ export default function EmployeeFormPage() {
                     render={({ field }) => (
                       <FormItem>
                         <FormLabel>Established Position *</FormLabel>
-                        <Select onValueChange={field.onChange} value={field.value || ""}>
+                        <Select
+                          key={`pos-${positions.length}-${field.value || "empty"}`}
+                          onValueChange={field.onChange}
+                          value={field.value || ""}
+                        >
                           <FormControl>
                             <SelectTrigger>
                               <SelectValue placeholder="Select Position" />
@@ -573,19 +692,20 @@ export default function EmployeeFormPage() {
                     render={({ field }) => (
                       <FormItem>
                         <FormLabel>Public Service Grade</FormLabel>
-                        <Select onValueChange={field.onChange} value={field.value || "Grade 10"}>
+                        <Select
+                          key={`grade-${gradeOptions.length}-${field.value || "Grade 10"}`}
+                          onValueChange={field.onChange}
+                          value={field.value || "Grade 10"}
+                        >
                           <FormControl>
                             <SelectTrigger>
                               <SelectValue placeholder="Select Grade" />
                             </SelectTrigger>
                           </FormControl>
                           <SelectContent>
-                            <SelectItem value="Grade 8">Grade 8 (Support)</SelectItem>
-                            <SelectItem value="Grade 10">Grade 10 (Officer)</SelectItem>
-                            <SelectItem value="Grade 12">Grade 12 (Senior Officer)</SelectItem>
-                            <SelectItem value="Grade 14">Grade 14 (Principal / Manager)</SelectItem>
-                            <SelectItem value="Grade 16">Grade 16 (Director / Executive)</SelectItem>
-                            <SelectItem value="Grade 18">Grade 18 (Director General)</SelectItem>
+                            {gradeOptions.map((g) => (
+                              <SelectItem key={g.value} value={g.value}>{g.label}</SelectItem>
+                            ))}
                           </SelectContent>
                         </Select>
                         <FormMessage />
@@ -598,18 +718,25 @@ export default function EmployeeFormPage() {
                     render={({ field }) => (
                       <FormItem>
                         <FormLabel>Reporting Supervisor</FormLabel>
-                        <Select onValueChange={field.onChange} value={field.value || ""}>
+                        <Select
+                          key={`sup-${existingEmployees.length}-${field.value || "none"}`}
+                          onValueChange={(v) => field.onChange(v === "none" ? "" : v)}
+                          value={field.value || "none"}
+                        >
                           <FormControl>
                             <SelectTrigger>
                               <SelectValue placeholder="Select Supervisor" />
                             </SelectTrigger>
                           </FormControl>
                           <SelectContent>
-                            {existingEmployees.map((e) => (
-                              <SelectItem key={e.id} value={String(e.id)}>
-                                {e.name} ({e.employeeNumber || `EMP-${e.id}`})
-                              </SelectItem>
-                            ))}
+                            <SelectItem value="none">— No Supervisor Assigned —</SelectItem>
+                            {existingEmployees
+                              .filter((e) => !isEdit || e.id !== employeeId)
+                              .map((e) => (
+                                <SelectItem key={e.id} value={String(e.id)}>
+                                  {e.name} ({e.employeeNumber || `EMP-${e.id}`})
+                                </SelectItem>
+                              ))}
                           </SelectContent>
                         </Select>
                         <FormMessage />
@@ -673,6 +800,9 @@ export default function EmployeeFormPage() {
                             <SelectItem value="probation">On Probation</SelectItem>
                             <SelectItem value="on_leave">On Approved Leave</SelectItem>
                             <SelectItem value="suspended">Suspended</SelectItem>
+                            <SelectItem value="retired">Retired</SelectItem>
+                            <SelectItem value="resigned">Resigned</SelectItem>
+                            <SelectItem value="terminated">Terminated</SelectItem>
                           </SelectContent>
                         </Select>
                         <FormMessage />
@@ -699,6 +829,7 @@ export default function EmployeeFormPage() {
             </div>
           </form>
         </Form>
+        )}
       </div>
     </AppLayout>
   );

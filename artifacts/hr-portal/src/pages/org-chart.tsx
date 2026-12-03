@@ -320,6 +320,7 @@ interface PositionTreeBranchProps {
   isHR: boolean;
   onEditPosition: (pos: OrgChartPosition, deptId: number) => void;
   onAddSubordinate: (parentPosId: number) => void;
+  onAssignPosition: (pos: OrgChartPosition, deptId: number) => void;
 }
 
 function PositionTreeBranch({
@@ -330,6 +331,7 @@ function PositionTreeBranch({
   isHR,
   onEditPosition,
   onAddSubordinate,
+  onAssignPosition,
 }: PositionTreeBranchProps) {
   const { position, children, depth } = node;
   const tier = getHierarchyTier(position.gradeLevel, position.title);
@@ -446,23 +448,23 @@ function PositionTreeBranch({
         <div className="pt-2 space-y-1.5">
           {position.incumbents.map((incumbent) => (
             <Link key={incumbent.id} href={`/employees/${incumbent.id}`}>
-              <div className="flex items-center justify-between p-1.5 rounded-lg bg-muted/40 hover:bg-primary/5 hover:border-primary/30 border border-transparent transition-colors cursor-pointer group">
-                <div className="flex items-center gap-2">
-                  <div className="w-6 h-6 rounded-full bg-primary/20 text-primary flex items-center justify-center font-bold text-[10px] shrink-0">
-                    {incumbent.name.slice(0, 2).toUpperCase()}
+              <div className="flex items-center justify-between gap-2 p-2 rounded-lg bg-muted/40 hover:bg-primary/5 hover:border-primary/30 border border-transparent transition-colors cursor-pointer group">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-7 h-7 rounded-full bg-primary/15 text-primary flex items-center justify-center font-bold text-[10px] shrink-0">
+                    {incumbent.name.split(" ").map((w) => w[0]).slice(0, 2).join("").toUpperCase()}
                   </div>
-                  <div>
-                    <p className="font-semibold text-xs text-foreground group-hover:text-primary transition-colors">
+                  <div className="min-w-0">
+                    <p className="font-semibold text-xs text-foreground group-hover:text-primary transition-colors truncate">
                       {incumbent.name}
                     </p>
-                    <p className="text-[10px] font-mono text-muted-foreground">
-                      {incumbent.employeeNumber}
+                    <p className="text-[10px] text-muted-foreground truncate">
+                      <span className="font-mono">{incumbent.employeeNumber}</span>
+                      {incumbent.gradeLevel ? ` · ${incumbent.gradeLevel}` : ""}
+                      {incumbent.email ? ` · ${incumbent.email}` : incumbent.phone ? ` · ${incumbent.phone}` : ""}
                     </p>
                   </div>
                 </div>
-                <Badge variant="outline" className="text-[9px] py-0 px-1 text-emerald-600 border-emerald-300">
-                  Active
-                </Badge>
+                <span className="h-2 w-2 rounded-full bg-emerald-500 shrink-0" title={`Status: ${incumbent.status || "Active"}`} />
               </div>
             </Link>
           ))}
@@ -500,17 +502,17 @@ function PositionTreeBranch({
                     </Button>
                   </Link>
 
-                  <Link href={`/employees/new?departmentId=${deptId}&positionId=${position.id}`}>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      className="h-6 text-[10px] px-2 border-emerald-500 text-emerald-700 hover:bg-emerald-100 dark:text-emerald-300 shrink-0 font-medium"
-                      title="Directly appoint or onboard an officer to this vacant establishment position"
-                    >
-                      <UserPlus className="w-3 h-3 mr-1" />
-                      Assign
-                    </Button>
-                  </Link>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => onAssignPosition(position, deptId)}
+                    className="h-6 text-[10px] px-2 border-emerald-500 text-emerald-700 hover:bg-emerald-100 dark:text-emerald-300 shrink-0 font-medium"
+                    title="Assign an existing employee to this vacant establishment position"
+                  >
+                    <UserPlus className="w-3 h-3 mr-1" />
+                    Assign
+                  </Button>
                 </div>
               )}
             </div>
@@ -549,6 +551,7 @@ function PositionTreeBranch({
                 isHR={isHR}
                 onEditPosition={onEditPosition}
                 onAddSubordinate={onAddSubordinate}
+                onAssignPosition={onAssignPosition}
               />
             </div>
           ))}
@@ -663,8 +666,23 @@ export default function OrgChartPage() {
       gradeLevel: string;
       email: string | null;
       phone: string | null;
+      departmentId?: number | null;
+      positionId?: number | null;
+      departmentName?: string | null;
+      positionTitle?: string | null;
     }> = [];
     const seenIds = new Set<number>();
+
+    const deptLookup = new Map<number, string>();
+    const posLookup = new Map<number, string>();
+    if (Array.isArray(data?.departments)) {
+      for (const d of data.departments) {
+        deptLookup.set(d.id, d.name);
+        for (const p of d.positions || []) {
+          posLookup.set(p.id, p.title);
+        }
+      }
+    }
 
     // 1. From /api/employees
     if (Array.isArray(employeesList)) {
@@ -678,6 +696,10 @@ export default function OrgChartPage() {
             gradeLevel: emp.gradeLevel || "Grade 10",
             email: emp.email || null,
             phone: emp.phone || null,
+            departmentId: emp.departmentId ?? null,
+            positionId: emp.positionId ?? null,
+            departmentName: emp.departmentName || emp.department || (emp.departmentId ? deptLookup.get(emp.departmentId) ?? null : null),
+            positionTitle: emp.positionTitle || emp.position || (emp.positionId ? posLookup.get(emp.positionId) ?? null : null),
           });
         }
       }
@@ -695,6 +717,10 @@ export default function OrgChartPage() {
             gradeLevel: emp.gradeLevel || "Grade 10",
             email: emp.email || null,
             phone: emp.phone || null,
+            departmentId: emp.departmentId ?? null,
+            positionId: emp.positionId ?? null,
+            departmentName: emp.departmentId ? deptLookup.get(emp.departmentId) ?? null : null,
+            positionTitle: emp.positionId ? posLookup.get(emp.positionId) ?? null : null,
           });
         }
       }
@@ -714,6 +740,10 @@ export default function OrgChartPage() {
                 gradeLevel: m.gradeLevel || "Grade 10",
                 email: m.email || null,
                 phone: m.phone || null,
+                departmentId: d.id,
+                positionId: null,
+                departmentName: d.name,
+                positionTitle: m.title || null,
               });
             }
           }
@@ -723,6 +753,81 @@ export default function OrgChartPage() {
 
     return list.sort((a, b) => a.name.localeCompare(b.name));
   }, [employeesList, data?.allActiveStaff, data?.departments]);
+
+  // Assign existing employee to a position modal state
+  const [assignTarget, setAssignTarget] = useState<{ position: OrgChartPosition; deptId: number } | null>(null);
+  const [selectedAssignEmployeeId, setSelectedAssignEmployeeId] = useState<string>("");
+  const [syncGradeOnAssign, setSyncGradeOnAssign] = useState<boolean>(true);
+
+  const assignStaffOptions = useMemo(() => {
+    const currentIncumbentIds = new Set(assignTarget?.position.incumbents.map((i) => i.id) ?? []);
+    return activeStaffList
+      .filter((emp) => !currentIncumbentIds.has(emp.id))
+      .map((emp) => ({
+        value: String(emp.id),
+        label: `${emp.name} (${emp.employeeNumber}) — ${emp.gradeLevel}${emp.positionTitle ? ` · ${emp.positionTitle}` : ""}`,
+        searchTerms: `${emp.name} ${emp.employeeNumber} ${emp.gradeLevel} ${emp.email || ""} ${emp.departmentName || ""} ${emp.positionTitle || ""}`,
+      }));
+  }, [activeStaffList, assignTarget]);
+
+  const selectedAssignEmployee = useMemo(
+    () => activeStaffList.find((e) => String(e.id) === selectedAssignEmployeeId) ?? null,
+    [activeStaffList, selectedAssignEmployeeId]
+  );
+
+  const handleOpenAssignPosition = (position: OrgChartPosition, deptId: number) => {
+    setAssignTarget({ position, deptId });
+    setSelectedAssignEmployeeId("");
+    setSyncGradeOnAssign(true);
+  };
+
+  const assignEmployeeMutation = useMutation({
+    mutationFn: async ({
+      employeeId,
+      departmentId,
+      positionId,
+      gradeLevel,
+    }: {
+      employeeId: number;
+      departmentId: number;
+      positionId: number;
+      gradeLevel?: string;
+    }) => {
+      const res = await fetch(`/api/employees/${employeeId}`, {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          ...getAuthHeader(),
+        },
+        credentials: "include",
+        body: JSON.stringify({
+          departmentId,
+          positionId,
+          ...(gradeLevel ? { gradeLevel } : {}),
+        }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body.error || "Failed to assign employee to position");
+      return body;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/org-chart"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/employees"] });
+      toast({
+        title: "Employee Assigned",
+        description: `${selectedAssignEmployee?.name || "Employee"} has been assigned to ${assignTarget?.position.title}.`,
+      });
+      setAssignTarget(null);
+      setSelectedAssignEmployeeId("");
+    },
+    onError: (err: any) => {
+      toast({
+        title: "Assignment Failed",
+        description: err?.message || "Could not assign employee to this position.",
+        variant: "destructive",
+      });
+    },
+  });
 
   const ceoStaffOptions = useMemo(
     () => [
@@ -1506,6 +1611,35 @@ export default function OrgChartPage() {
         minWidth: 100,
         render: (row) => (
           <div className="flex items-center gap-1">
+            {(isAdmin || isHR) && row.vacantCount > 0 && (
+              <Button
+                size="sm"
+                variant="ghost"
+                className="h-7 px-2 text-emerald-700 hover:text-emerald-800 hover:bg-emerald-50 text-xs"
+                onClick={() => {
+                  const posObj: OrgChartPosition = {
+                    id: row.id,
+                    title: row.title,
+                    code: row.code,
+                    positionCode: row.positionCode,
+                    departmentId: row.departmentId,
+                    gradeLevel: row.gradeLevel,
+                    reportsToTitle: row.reportsToTitle,
+                    jobDescription: row.jobDescription,
+                    filledCount: row.filledCount,
+                    totalCount: row.totalCount,
+                    vacantCount: row.vacantCount,
+                    isVacant: row.vacantCount > 0,
+                    incumbents: row.incumbents,
+                  };
+                  handleOpenAssignPosition(posObj, row.departmentId);
+                }}
+                title="Assign an existing employee to this vacant position"
+              >
+                <UserPlus className="h-3.5 w-3.5 mr-1" />
+                Assign
+              </Button>
+            )}
             {(isAdmin || isHR) && (
               <Button
                 size="sm"
@@ -2083,6 +2217,7 @@ export default function OrgChartPage() {
                                         isHR={isHR}
                                         onEditPosition={handleOpenEditPosition}
                                         onAddSubordinate={(parentPosId) => handleOpenAddPosition(dept.id, parentPosId)}
+                                        onAssignPosition={handleOpenAssignPosition}
                                       />
                                     ))}
                                   </div>
@@ -3219,6 +3354,163 @@ export default function OrgChartPage() {
                 </Button>
               </DialogFooter>
             </form>
+          </DialogContent>
+        </Dialog>
+        {/* Assign Existing Employee to Position Modal */}
+        <Dialog
+          open={!!assignTarget}
+          onOpenChange={(open) => {
+            if (!open && !assignEmployeeMutation.isPending) {
+              setAssignTarget(null);
+              setSelectedAssignEmployeeId("");
+            }
+          }}
+        >
+          <DialogContent className="sm:max-w-[520px]">
+            <DialogHeader>
+              <DialogTitle className="flex items-center gap-2 text-base">
+                <UserPlus className="w-4 h-4 text-emerald-600" />
+                Assign Employee to Position
+              </DialogTitle>
+              <DialogDescription>
+                Select an existing employee from the NISIT workforce directory to place into this establishment slot.
+              </DialogDescription>
+            </DialogHeader>
+
+            {assignTarget && (
+              <div className="space-y-4 text-sm">
+                {/* Target Position Summary */}
+                <div className="rounded-lg border bg-muted/30 px-3.5 py-2.5 flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="font-semibold text-foreground truncate">{assignTarget.position.title}</p>
+                    <p className="text-xs text-muted-foreground truncate">
+                      <span className="font-mono text-primary">{assignTarget.position.code}</span>
+                      {" · "}
+                      {data?.departments.find((d) => d.id === assignTarget.deptId)?.name || "Division"}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <Badge variant="secondary" className="text-xs">
+                      {assignTarget.position.gradeLevel}
+                    </Badge>
+                    <Badge variant="outline" className="text-xs border-amber-400 text-amber-700">
+                      {assignTarget.position.vacantCount} vacant
+                    </Badge>
+                  </div>
+                </div>
+
+                {/* Searchable Existing Employee Picker */}
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium text-foreground block">
+                    Select Existing Employee *
+                  </label>
+                  <SearchableSelect
+                    value={selectedAssignEmployeeId}
+                    onValueChange={setSelectedAssignEmployeeId}
+                    options={assignStaffOptions}
+                    placeholder="Search by name, employee number, grade, or email..."
+                  />
+                </div>
+
+                {/* Clean Selected Employee Details Card */}
+                {selectedAssignEmployee && (
+                  <div className="rounded-lg border border-primary/25 bg-primary/5 p-3.5 space-y-2.5">
+                    <div className="flex items-center gap-3">
+                      <div className="w-10 h-10 rounded-full bg-primary/20 text-primary flex items-center justify-center font-bold text-sm shrink-0">
+                        {selectedAssignEmployee.name
+                          .split(" ")
+                          .map((w) => w[0])
+                          .slice(0, 2)
+                          .join("")
+                          .toUpperCase()}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <p className="font-semibold text-sm text-foreground truncate">
+                          {selectedAssignEmployee.name}
+                        </p>
+                        <p className="text-xs text-muted-foreground font-mono">
+                          {selectedAssignEmployee.employeeNumber} · {selectedAssignEmployee.gradeLevel}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-2 border-t border-border/50 text-xs">
+                      <div>
+                        <span className="text-muted-foreground block text-[11px]">Email</span>
+                        <span className="font-medium truncate block">{selectedAssignEmployee.email || "—"}</span>
+                      </div>
+                      <div>
+                        <span className="text-muted-foreground block text-[11px]">Phone</span>
+                        <span className="font-medium truncate block">{selectedAssignEmployee.phone || "—"}</span>
+                      </div>
+                      <div>
+                        <span className="text-muted-foreground block text-[11px]">Current Division</span>
+                        <span className="font-medium truncate block">
+                          {selectedAssignEmployee.departmentName || "Unassigned"}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-muted-foreground block text-[11px]">Current Position</span>
+                        <span className="font-medium truncate block">
+                          {selectedAssignEmployee.positionTitle || "Unassigned"}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* Optional Grade Sync */}
+                <label className="flex items-center gap-2 text-xs text-muted-foreground cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    className="rounded border-input"
+                    checked={syncGradeOnAssign}
+                    onChange={(e) => setSyncGradeOnAssign(e.target.checked)}
+                  />
+                  <span>
+                    Align employee pay grade to position grade (<strong>{assignTarget.position.gradeLevel}</strong>)
+                  </span>
+                </label>
+
+                <div className="pt-1 border-t flex items-center justify-between text-xs text-muted-foreground">
+                  <span>Not in the directory yet?</span>
+                  <Link href={`/employees/new?departmentId=${assignTarget.deptId}&positionId=${assignTarget.position.id}`}>
+                    <span className="text-primary hover:underline font-medium cursor-pointer">
+                      Onboard new employee →
+                    </span>
+                  </Link>
+                </div>
+              </div>
+            )}
+
+            <DialogFooter className="pt-2">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => {
+                  setAssignTarget(null);
+                  setSelectedAssignEmployeeId("");
+                }}
+                disabled={assignEmployeeMutation.isPending}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                disabled={!selectedAssignEmployeeId || !assignTarget || assignEmployeeMutation.isPending}
+                onClick={() => {
+                  if (!assignTarget || !selectedAssignEmployeeId) return;
+                  assignEmployeeMutation.mutate({
+                    employeeId: parseInt(selectedAssignEmployeeId, 10),
+                    departmentId: assignTarget.deptId,
+                    positionId: assignTarget.position.id,
+                    gradeLevel: syncGradeOnAssign ? assignTarget.position.gradeLevel : undefined,
+                  });
+                }}
+              >
+                {assignEmployeeMutation.isPending ? "Assigning…" : "Assign Employee"}
+              </Button>
+            </DialogFooter>
           </DialogContent>
         </Dialog>
       </div>

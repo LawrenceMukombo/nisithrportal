@@ -176,10 +176,10 @@ function Router() {
         {() => <ProtectedRoute component={EmployeesPage} roles={["admin", "hr_officer", "executive"]} />}
       </Route>
       <Route path="/employees/new">
-        {() => <ProtectedRoute component={EmployeeFormPage} roles={["admin", "hr_officer"]} />}
+        {() => <ProtectedRoute component={EmployeeFormPage} roles={["admin", "hr_manager", "hr_officer"]} />}
       </Route>
       <Route path="/employees/edit/:id">
-        {() => <ProtectedRoute component={EmployeeFormPage} roles={["admin", "hr_officer"]} />}
+        {() => <ProtectedRoute component={EmployeeFormPage} roles={["admin", "hr_manager", "hr_officer"]} />}
       </Route>
       <Route path="/employees/:id/edit">
         {() => <ProtectedRoute component={EmployeeFormPage} roles={["admin", "hr_officer"]} />}

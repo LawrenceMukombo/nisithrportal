@@ -74,11 +74,14 @@ interface LetterRequest {
 interface AuthorizedSignatory {
   id: string;
   userId?: number;
+  employeeId?: number;
   name: string;
   title: string;
   department: string;
+  gradeLevel?: string | null;
   email: string;
   authorityLevel: string;
+  qualificationSource?: string;
   canSignContracts: boolean;
   canSignOfficialLetters: boolean;
   canAffixSeal: boolean;
@@ -95,7 +98,7 @@ export default function HRLettersPage() {
 
   const [selectedRequest, setSelectedRequest] = useState<LetterRequest | null>(null);
   const [selectedEmployeeId, setSelectedEmployeeId] = useState<string>("");
-  const [selectedSignatoryId, setSelectedSignatoryId] = useState<string>("director_corp_hr");
+  const [selectedSignatoryId, setSelectedSignatoryId] = useState<string>("");
   const [letterType, setLetterType] = useState("employment_confirmation");
   const [addressee, setAddressee] = useState("Bank of South Pacific (BSP) Credit Assessment");
   const [purpose, setPurpose] = useState("Mortgage / Home loan assessment and employment verification");
@@ -125,6 +128,27 @@ export default function HRLettersPage() {
       return res.json();
     },
   });
+
+  const signatoryOptions = useMemo(
+    () =>
+      authorizedSignatories.map((sig) => ({
+        value: sig.id,
+        label: `${sig.name} — ${sig.title}`,
+        searchTerms: `${sig.name} ${sig.title} ${sig.department} ${sig.gradeLevel || ""} ${sig.email}`,
+      })),
+    [authorizedSignatories]
+  );
+
+  const selectedSignatory = useMemo(
+    () => authorizedSignatories.find((s) => s.id === selectedSignatoryId) ?? null,
+    [authorizedSignatories, selectedSignatoryId]
+  );
+
+  useEffect(() => {
+    if (authorizedSignatories.length > 0 && (!selectedSignatoryId || !authorizedSignatories.some((s) => s.id === selectedSignatoryId))) {
+      setSelectedSignatoryId(authorizedSignatories[0].id);
+    }
+  }, [authorizedSignatories, selectedSignatoryId]);
 
   const employeeOptions = useMemo(
     () =>
@@ -563,8 +587,8 @@ export default function HRLettersPage() {
 
         {/* Request Modal */}
         <Dialog open={isRequestOpen} onOpenChange={setIsRequestOpen}>
-          <DialogContent className="sm:max-w-lg">
-            <form onSubmit={handleRequestSubmit}>
+          <DialogContent className="w-[calc(100vw-2rem)] sm:max-w-xl max-h-[90vh] overflow-y-auto overflow-x-hidden">
+            <form onSubmit={handleRequestSubmit} className="min-w-0 w-full">
               <DialogHeader>
                 <DialogTitle>Request Official HR Letter</DialogTitle>
                 <DialogDescription>
@@ -572,9 +596,9 @@ export default function HRLettersPage() {
                 </DialogDescription>
               </DialogHeader>
 
-              <div className="space-y-3 py-3 text-xs">
+              <div className="space-y-3.5 py-3 text-xs min-w-0">
                 {(isAdmin || isHR) && employees.length > 0 && (
-                  <div>
+                  <div className="min-w-0">
                     <label className="font-medium text-foreground block mb-1">Employee / Staff Member *</label>
                     <SearchableSelect
                       value={selectedEmployeeId}
@@ -587,10 +611,10 @@ export default function HRLettersPage() {
                   </div>
                 )}
 
-                <div>
+                <div className="min-w-0">
                   <label className="font-medium text-foreground block mb-1">Letter Type *</label>
                   <Select value={letterType} onValueChange={setLetterType}>
-                    <SelectTrigger>
+                    <SelectTrigger className="w-full min-w-0 [&>span]:truncate">
                       <SelectValue placeholder="Letter type" />
                     </SelectTrigger>
                     <SelectContent>
@@ -602,30 +626,40 @@ export default function HRLettersPage() {
                   </Select>
                 </div>
 
-                <div>
+                <div className="min-w-0">
                   <label className="font-medium text-foreground block mb-1">
                     Designated Authorized Senior Signatory *
                   </label>
-                  <Select value={selectedSignatoryId} onValueChange={setSelectedSignatoryId}>
-                    <SelectTrigger data-testid="select-letter-signatory">
-                      <SelectValue placeholder="Select Senior Signatory" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {authorizedSignatories.map((sig) => (
-                        <SelectItem key={sig.id} value={sig.id}>
-                          {sig.name} — {sig.title} ({sig.department})
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                  <SearchableSelect
+                    value={selectedSignatoryId}
+                    onValueChange={setSelectedSignatoryId}
+                    options={signatoryOptions}
+                    placeholder="Select Senior Signatory..."
+                    searchPlaceholder="Search senior staff by name, title, division, or grade..."
+                    data-testid="select-letter-signatory"
+                  />
+                  {selectedSignatory && (
+                    <div className="mt-1.5 rounded-md border bg-muted/30 px-2.5 py-1.5 text-[11px] text-muted-foreground flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                      <span className="font-medium text-foreground">{selectedSignatory.title}</span>
+                      <span>·</span>
+                      <span>{selectedSignatory.department}</span>
+                      {selectedSignatory.qualificationSource && (
+                        <>
+                          <span>·</span>
+                          <span className="text-primary font-medium">{selectedSignatory.qualificationSource}</span>
+                        </>
+                      )}
+                    </div>
+                  )}
                   <p className="text-[10px] text-muted-foreground mt-1">
-                    Anti-Forgery Rule: Only the chosen authorized officer can sign and stamp this official document.
+                    Anti-Forgery Rule: Only the chosen authorized senior officer (Division Head, Grade 14+, Executive, or role with Digital Sign permission) can sign and stamp this document.
                   </p>
                 </div>
 
-                <div>
+                <div className="min-w-0">
                   <label className="font-medium text-foreground block mb-1">Addressee / Recipient *</label>
                   <Input
+                    className="w-full"
                     placeholder="e.g. Bank of South Pacific / ANZ / High Commission"
                     value={addressee}
                     onChange={(e) => setAddressee(e.target.value)}
@@ -633,9 +667,10 @@ export default function HRLettersPage() {
                   />
                 </div>
 
-                <div>
+                <div className="min-w-0">
                   <label className="font-medium text-foreground block mb-1">Purpose / Reason *</label>
                   <Textarea
+                    className="w-full"
                     placeholder="Provide specific purpose and any special particulars required..."
                     value={purpose}
                     onChange={(e) => setPurpose(e.target.value)}
@@ -645,11 +680,11 @@ export default function HRLettersPage() {
                 </div>
               </div>
 
-              <DialogFooter>
+              <DialogFooter className="gap-2 pt-2">
                 <Button type="button" variant="outline" onClick={() => setIsRequestOpen(false)}>
                   Cancel
                 </Button>
-                <Button type="submit" disabled={requestMutation.isPending}>
+                <Button type="submit" disabled={requestMutation.isPending || !selectedSignatoryId}>
                   {requestMutation.isPending ? "Submitting Request..." : "Request & Route Letter"}
                 </Button>
               </DialogFooter>

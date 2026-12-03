@@ -36,100 +36,200 @@ interface AuthorizedSignatory {
   name: string;
   title: string;
   department: string;
+  gradeLevel?: string | null;
   email: string;
   authorityLevel: string;
+  qualificationSource: string;
   canSignContracts: boolean;
   canSignOfficialLetters: boolean;
   canAffixSeal: boolean;
 }
 
-// GET /api/hr-letters/authorized-signatories - List Senior Officers who have statutory signing authority
+function parseGradeNumber(gradeLevel?: string | null): number {
+  if (!gradeLevel) return 0;
+  const m = String(gradeLevel).match(/(\d+)/);
+  return m ? parseInt(m[1], 10) : 0;
+}
+
+function hasDocumentSignPermission(perms: unknown): boolean {
+  if (!perms || typeof perms !== "object") return false;
+  const p = perms as Record<string, unknown>;
+  if (p.all === true) return true;
+  if (p.documents === true) return true;
+  if (Array.isArray(p.documents) && (p.documents.includes("sign") || p.documents.includes("stamp"))) return true;
+  return false;
+}
+
+function isSeniorTitle(title?: string | null): boolean {
+  if (!title) return false;
+  return /\b(director general|ceo|chief executive|deputy director|executive manager|director|registrar|branch manager|manager|head of)\b/i.test(title);
+}
+
+// GET /api/hr-letters/authorized-signatories - Pull real Senior Officers & RBAC-authorized signatories from DB
 router.get("/hr-letters/authorized-signatories", authMiddleware, async (req, res): Promise<void> => {
   try {
-    const seniorUsers = await db
+    const tenantAgencyId = getTenantAgencyId(req);
+
+    // 1. Load all active divisions to identify Division Heads
+    const allDepts = await db.select().from(departmentsTable);
+    const divisionLeadIds = new Set<number>();
+    const deptNameById = new Map<number, string>();
+    for (const d of allDepts) {
+      deptNameById.set(d.id, d.name);
+      if (d.leadEmployeeId) divisionLeadIds.add(d.leadEmployeeId);
+    }
+
+    // 2. Load all portal users with roles & permissions
+    const allUsers = await db
       .select({
         userId: usersTable.id,
+        userName: usersTable.name,
         email: usersTable.email,
+        status: usersTable.status,
+        employeeId: usersTable.employeeId,
+        agencyId: usersTable.agencyId,
         roleName: rolesTable.name,
-        employeeId: employeesTable.id,
-        employeeName: employeesTable.name,
+        rolePermissions: rolesTable.permissions,
+      })
+      .from(usersTable)
+      .leftJoin(rolesTable, eq(usersTable.roleId, rolesTable.id));
+
+    const userByEmployeeId = new Map<number, typeof allUsers[number]>();
+    const userByEmail = new Map<string, typeof allUsers[number]>();
+    for (const u of allUsers) {
+      if (u.status && u.status !== "active") continue;
+      if (u.employeeId) userByEmployeeId.set(u.employeeId, u);
+      if (u.email) userByEmail.set(u.email.toLowerCase(), u);
+    }
+
+    // 3. Load active employees with position & division
+    const activeEmployees = await db
+      .select({
+        id: employeesTable.id,
+        name: employeesTable.name,
+        email: employeesTable.email,
+        gradeLevel: employeesTable.gradeLevel,
+        status: employeesTable.status,
+        agencyId: employeesTable.agencyId,
+        departmentId: employeesTable.departmentId,
         positionTitle: positionsTable.title,
         departmentName: departmentsTable.name,
       })
-      .from(usersTable)
-      .leftJoin(rolesTable, eq(usersTable.roleId, rolesTable.id))
-      .leftJoin(employeesTable, eq(usersTable.employeeId, employeesTable.id))
+      .from(employeesTable)
       .leftJoin(positionsTable, eq(employeesTable.positionId, positionsTable.id))
-      .leftJoin(departmentsTable, eq(employeesTable.departmentId, departmentsTable.id));
+      .leftJoin(departmentsTable, eq(employeesTable.departmentId, departmentsTable.id))
+      .where(eq(employeesTable.status, "active"));
 
-    const authorizedList: AuthorizedSignatory[] = [
-      {
-        id: "dg_ceo",
-        name: "Victor Gabi",
-        title: "Director General / Chief Executive Officer",
-        department: "Executive Office of the Director General",
-        email: "dg@nisit.gov.pg",
-        authorityLevel: "Statutory / Executive Level 1",
-        canSignContracts: true,
-        canSignOfficialLetters: true,
-        canAffixSeal: true,
-      },
-      {
-        id: "director_corp_hr",
-        name: "Lawrence Mukombo",
-        title: "Director of Corporate Services & Human Resources",
-        department: "Corporate Services Division",
-        email: "hr@nisit.gov.pg",
-        authorityLevel: "Corporate & Statutory Registrar Level 2",
-        canSignContracts: true,
-        canSignOfficialLetters: true,
-        canAffixSeal: true,
-      },
-      {
-        id: "director_standards",
-        name: "Senior Standards Registrar",
-        title: "Registrar of Standards & Industrial Accreditation",
-        department: "Standards & Metrology Division",
-        email: "standards@nisit.gov.pg",
-        authorityLevel: "Technical & Statutory Level 2",
-        canSignContracts: false,
-        canSignOfficialLetters: true,
-        canAffixSeal: true,
-      },
-    ];
+    const signatoryMap = new Map<string, AuthorizedSignatory & { _rank: number }>();
 
-    for (const u of seniorUsers) {
-      if (u.roleName === "executive" || u.roleName === "hr_manager" || u.roleName === "admin") {
-        const existingIdx = authorizedList.findIndex(
-          (a) =>
-            a.email.toLowerCase() === u.email.toLowerCase() ||
-            (u.employeeName && a.name.toLowerCase() === u.employeeName.toLowerCase())
-        );
-        if (existingIdx >= 0) {
-          authorizedList[existingIdx] = {
-            ...authorizedList[existingIdx],
-            userId: u.userId,
-            employeeId: u.employeeId ?? undefined,
-            name: u.employeeName || authorizedList[existingIdx].name,
-            title: u.positionTitle || authorizedList[existingIdx].title,
-          };
-        } else {
-          authorizedList.push({
-            id: `user_${u.userId}`,
-            userId: u.userId,
-            employeeId: u.employeeId ?? undefined,
-            name: u.employeeName || u.email.split("@")[0].replace(".", " ").toUpperCase(),
-            title: u.positionTitle || (u.roleName === "executive" ? "Executive Director" : "Director Corporate Services"),
-            department: u.departmentName || "Corporate Services Division",
-            email: u.email,
-            authorityLevel: u.roleName === "executive" ? "Statutory / Executive Level 1" : "Corporate Level 2",
-            canSignContracts: true,
-            canSignOfficialLetters: true,
-            canAffixSeal: true,
-          });
-        }
-      }
+    // Pass A: Qualify real senior employees (Division Head, Grade >= 14, Senior Title, or linked RBAC signer)
+    for (const emp of activeEmployees) {
+      if (tenantAgencyId != null && emp.agencyId != null && emp.agencyId !== tenantAgencyId) continue;
+
+      const linkedUser =
+        userByEmployeeId.get(emp.id) ||
+        (emp.email ? userByEmail.get(emp.email.toLowerCase()) : undefined);
+
+      const gradeNum = parseGradeNumber(emp.gradeLevel);
+      const isLead = divisionLeadIds.has(emp.id);
+      const seniorByTitle = isSeniorTitle(emp.positionTitle);
+      const roleAuthorized =
+        linkedUser != null &&
+        (linkedUser.roleName === "executive" ||
+          linkedUser.roleName === "hr_manager" ||
+          linkedUser.roleName === "admin" ||
+          hasDocumentSignPermission(linkedUser.rolePermissions));
+
+      if (!isLead && gradeNum < 14 && !seniorByTitle && !roleAuthorized) continue;
+
+      const rank =
+        gradeNum >= 20 || /director general/i.test(emp.positionTitle || "")
+          ? 1
+          : isLead || gradeNum >= 18 || /executive manager|director/i.test(emp.positionTitle || "")
+            ? 2
+            : gradeNum >= 16 || /manager|registrar/i.test(emp.positionTitle || "")
+              ? 3
+              : roleAuthorized
+                ? 4
+                : 5;
+
+      const authorityLevel =
+        rank === 1
+          ? "Statutory / Executive Level 1"
+          : rank === 2
+            ? "Division Head / Director Level 2"
+            : rank === 3
+              ? "Senior Management Level 3"
+              : "Authorized Senior Officer";
+
+      const reasons: string[] = [];
+      if (isLead) reasons.push("Division Head");
+      if (gradeNum >= 14) reasons.push(emp.gradeLevel || `Grade ${gradeNum}`);
+      if (roleAuthorized && linkedUser?.roleName) reasons.push(`Role: ${linkedUser.roleName.replace(/_/g, " ")}`);
+
+      const key = linkedUser ? `user_${linkedUser.userId}` : `emp_${emp.id}`;
+      signatoryMap.set(key, {
+        id: key,
+        userId: linkedUser?.userId,
+        employeeId: emp.id,
+        name: emp.name,
+        title: emp.positionTitle || (isLead ? "Division Head" : "Senior Officer"),
+        department: emp.departmentName || (emp.departmentId ? deptNameById.get(emp.departmentId) || "NISIT" : "NISIT"),
+        gradeLevel: emp.gradeLevel || null,
+        email: emp.email || linkedUser?.email || "",
+        authorityLevel,
+        qualificationSource: reasons.join(" · ") || "Senior Staff",
+        canSignContracts: rank <= 3 || roleAuthorized,
+        canSignOfficialLetters: true,
+        canAffixSeal: true,
+        _rank: rank,
+      });
     }
+
+    // Pass B: Include any RBAC-authorized portal user (executive, hr_manager, admin, or documents.sign) not already added via employee pass
+    for (const u of allUsers) {
+      if (u.status && u.status !== "active") continue;
+      if (tenantAgencyId != null && u.agencyId != null && u.agencyId !== tenantAgencyId) continue;
+
+      const isRoleSigner =
+        u.roleName === "executive" ||
+        u.roleName === "hr_manager" ||
+        u.roleName === "admin" ||
+        hasDocumentSignPermission(u.rolePermissions);
+
+      if (!isRoleSigner) continue;
+
+      const key = `user_${u.userId}`;
+      if (signatoryMap.has(key)) continue;
+
+      signatoryMap.set(key, {
+        id: key,
+        userId: u.userId,
+        employeeId: u.employeeId ?? undefined,
+        name: u.userName || u.email.split("@")[0].replace(/[._]/g, " "),
+        title:
+          u.roleName === "executive"
+            ? "Executive Director"
+            : u.roleName === "hr_manager"
+              ? "HR Manager"
+              : u.roleName === "admin"
+                ? "System Administrator"
+                : "Authorized Signatory",
+        department: "Corporate Service Division",
+        gradeLevel: null,
+        email: u.email,
+        authorityLevel: u.roleName === "executive" ? "Statutory / Executive Level 1" : "Authorized Signing Officer",
+        qualificationSource: `Role: ${(u.roleName || "authorized").replace(/_/g, " ")}`,
+        canSignContracts: true,
+        canSignOfficialLetters: true,
+        canAffixSeal: true,
+        _rank: u.roleName === "executive" ? 2 : 4,
+      });
+    }
+
+    const authorizedList: AuthorizedSignatory[] = Array.from(signatoryMap.values())
+      .sort((a, b) => (a._rank !== b._rank ? a._rank - b._rank : a.name.localeCompare(b.name)))
+      .map(({ _rank, ...rest }) => rest);
 
     res.json(authorizedList);
   } catch (error) {
@@ -270,6 +370,7 @@ router.post("/hr-letters/:id/sign", authMiddleware, async (req, res): Promise<vo
         id: usersTable.id,
         email: usersTable.email,
         roleName: rolesTable.name,
+        rolePermissions: rolesTable.permissions,
         employeeName: employeesTable.name,
         positionTitle: positionsTable.title,
       })
@@ -280,7 +381,10 @@ router.post("/hr-letters/:id/sign", authMiddleware, async (req, res): Promise<vo
       .where(eq(usersTable.id, currentUserId));
 
     const userRole = currentUser?.roleName ?? req.user?.roleName ?? "";
-    const isExecutiveOrHrManager = userRole === "executive" || userRole === "hr_manager";
+    const isExecutiveOrHrManager =
+      userRole === "executive" ||
+      userRole === "hr_manager" ||
+      hasDocumentSignPermission(currentUser?.rolePermissions);
     const isAssignedSignatory = letterReq.signatoryUserId === currentUserId;
 
     // ANTI-FORGERY SECURITY RULE:

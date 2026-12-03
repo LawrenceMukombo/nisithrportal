@@ -2083,7 +2083,7 @@ export default function OrgChartPage() {
                   </Select>
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <span className="text-xs text-muted-foreground font-medium flex items-center gap-1">
                     <Filter className="w-3.5 h-3.5" /> View:
                   </span>
@@ -2111,196 +2111,353 @@ export default function OrgChartPage() {
                   >
                     <UserX className="w-3.5 h-3.5 mr-1" /> Vacancies Only
                   </Button>
+                  <div className="h-5 w-px bg-border mx-1 hidden sm:block" />
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="text-xs h-8"
+                    onClick={() => {
+                      const allCollapsed = displayedDepts.length > 0 && displayedDepts.every((d) => collapsedDepts[d.id]);
+                      const next: Record<number, boolean> = {};
+                      displayedDepts.forEach((d) => {
+                        next[d.id] = !allCollapsed;
+                      });
+                      setCollapsedDepts(next);
+                    }}
+                  >
+                    {displayedDepts.length > 0 && displayedDepts.every((d) => collapsedDepts[d.id]) ? (
+                      <>
+                        <ChevronDown className="w-3.5 h-3.5 mr-1" /> Expand All
+                      </>
+                    ) : (
+                      <>
+                        <ChevronRight className="w-3.5 h-3.5 mr-1" /> Collapse All
+                      </>
+                    )}
+                  </Button>
                 </div>
               </div>
             </Card>
 
             {/* Tree Diagram Canvas */}
-            <div className="overflow-x-auto pb-8 pt-2">
-              <div className="min-w-[900px] flex flex-col items-center">
-                {/* Level 0: Statutory Council */}
-                <div className="flex flex-col items-center">
-                  <div className="p-3.5 px-6 rounded-2xl bg-indigo-50 border-2 border-indigo-200 dark:bg-indigo-950/40 dark:border-indigo-800 text-center shadow-sm">
-                    <div className="flex items-center justify-center gap-2 text-indigo-700 dark:text-indigo-400 font-bold text-xs uppercase tracking-wider">
-                      <ShieldCheck className="w-4 h-4" /> Statutory Apex Body
-                    </div>
-                    <h3 className="font-bold text-sm text-foreground mt-0.5">Department of Commerce and Industry</h3>
-                    <p className="text-[11px] text-muted-foreground">Independent State of Papua New Guinea</p>
-                  </div>
-                  {/* Stem Line down */}
-                  <div className="w-0.5 h-8 bg-border" />
-                </div>
+            {(() => {
+              const officeOfDgDept =
+                displayedDepts.find((d) => d.name.toLowerCase().includes("office of the director general")) ??
+                null;
+              const peerDivisions = officeOfDgDept
+                ? displayedDepts.filter((d) => d.id !== officeOfDgDept.id)
+                : displayedDepts;
 
-                {/* Level 1: Director General & Executive Office */}
-                <div className="flex flex-col items-center">
-                  <Card className="w-[450px] bg-gradient-to-r from-primary/10 via-card to-card border-2 border-primary/40 shadow-md relative group">
-                    <CardContent className="p-4 flex items-center justify-between gap-4">
-                      <div className="flex items-center gap-3">
-                        <div className="w-12 h-12 rounded-xl bg-primary text-primary-foreground flex items-center justify-center font-bold text-base shadow-sm shrink-0">
-                          {data?.directorGeneral.name
-                            ? data.directorGeneral.name.split(" ").filter(p => !p.includes(".")).slice(0, 2).map(n => n[0]).join("").toUpperCase() || "DG"
-                            : "DG"}
-                        </div>
-                        <div>
-                          <div className="flex items-center gap-2">
-                            <Badge className="bg-primary/20 text-primary border-primary/30 text-[10px] uppercase font-semibold">
-                              Executive Chief
-                            </Badge>
-                            <span className="text-[11px] font-mono text-muted-foreground">
-                              {(data?.directorGeneral as any)?.gradeLevel || "Grade 20"}
+              const DIVISION_ACCENTS = [
+                "border-t-blue-500",
+                "border-t-emerald-500",
+                "border-t-amber-500",
+                "border-t-teal-500",
+                "border-t-rose-500",
+                "border-t-violet-500",
+                "border-t-cyan-500",
+              ];
+
+              const renderDivisionCard = (dept: OrgChartDepartment, accentClass: string, isExecutiveOffice = false) => {
+                const isCollapsed = collapsedDepts[dept.id] ?? false;
+                const deptFilled = dept.positions.reduce((acc, p) => acc + p.filledCount, 0);
+                const deptTotal = dept.positions.reduce((acc, p) => acc + p.totalCount, 0);
+                const deptVacant = Math.max(0, deptTotal - deptFilled);
+                const fillPct = deptTotal > 0 ? Math.round((deptFilled / deptTotal) * 100) : 0;
+
+                return (
+                  <Card
+                    className={`border border-border/90 border-t-4 ${accentClass} hover:border-primary/50 transition-all shadow-sm hover:shadow-md flex flex-col bg-card overflow-hidden`}
+                    data-testid={`card-org-department-${dept.id}`}
+                  >
+                    {/* Division Header */}
+                    <CardHeader
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => toggleDeptCollapse(dept.id)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          toggleDeptCollapse(dept.id);
+                        }
+                      }}
+                      className={`p-3.5 border-b border-border/60 pb-3 cursor-pointer ${
+                        isExecutiveOffice
+                          ? "bg-gradient-to-r from-indigo-50/70 via-card to-card dark:from-indigo-950/30"
+                          : "bg-muted/25"
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <div
+                            className={`p-2 rounded-lg shrink-0 ${
+                              isExecutiveOffice
+                                ? "bg-indigo-100 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300"
+                                : "bg-primary/10 text-primary"
+                            }`}
+                          >
+                            <Building2 className="w-4 h-4" />
+                          </div>
+                          <div className="min-w-0">
+                            {isExecutiveOffice && (
+                              <span className="text-[9px] font-bold uppercase tracking-wider text-indigo-600 dark:text-indigo-400 block">
+                                Executive Office Tier
+                              </span>
+                            )}
+                            <CardTitle className="text-sm font-bold text-foreground leading-snug">
+                              {dept.name}
+                            </CardTitle>
+                            <span className="text-[10px] font-mono text-muted-foreground uppercase">
+                              {dept.code}
                             </span>
                           </div>
-                          <h4 className="font-bold text-sm text-foreground mt-0.5">{data?.directorGeneral.name ?? "Dr. Jerry Tetaga"}</h4>
-                          <p className="text-xs text-muted-foreground">{data?.directorGeneral.title ?? "Director General & Chief Executive Officer"}</p>
-                          <p className="text-[11px] text-primary font-mono">{data?.directorGeneral.email ?? "dg@nisit.gov.pg"}</p>
+                        </div>
+                        <div className="flex items-center gap-0.5 shrink-0">
+                          {(isAdmin || isHR) && (
+                            <>
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                className="h-6 w-6 p-0 text-muted-foreground hover:text-primary hover:bg-primary/10"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleOpenEditDivision(dept);
+                                }}
+                                title="Configure this division"
+                              >
+                                <Edit3 className="h-3 w-3" />
+                              </Button>
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                className="h-6 px-1.5 text-[10px] text-primary hover:bg-primary/10"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleOpenAddPosition(dept.id);
+                                }}
+                                title="Add new position to this division"
+                              >
+                                <Plus className="h-3 w-3 mr-0.5" />
+                                Position
+                              </Button>
+                            </>
+                          )}
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            className="h-6 w-6 p-0 text-muted-foreground"
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              toggleDeptCollapse(dept.id);
+                            }}
+                            title={isCollapsed ? "Expand division positions" : "Collapse division positions"}
+                          >
+                            {isCollapsed ? <ChevronRight className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+                          </Button>
                         </div>
                       </div>
 
-                      <div className="flex flex-col items-end gap-1.5 shrink-0">
-                        {(isAdmin || isHR) && (
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            className="h-7 text-xs bg-background/90 hover:bg-background border-primary/40 text-primary shadow-2xs"
-                            onClick={() => {
-                              setCeoName(data?.directorGeneral.name || "Dr. Jerry Tetaga");
-                              setCeoTitle(data?.directorGeneral.title || "Director General & Chief Executive Officer");
-                              setCeoEmail(data?.directorGeneral.email || "dg@nisit.gov.pg");
-                              setCeoGradeLevel((data?.directorGeneral as any)?.gradeLevel || "Grade 20");
-                              setCeoEmployeeId((data?.directorGeneral as any)?.employeeId ? String((data?.directorGeneral as any).employeeId) : "custom");
-                              setIsEditCeoOpen(true);
-                            }}
-                          >
-                            <UserCog className="w-3.5 h-3.5 mr-1 text-primary" /> Change CEO
-                          </Button>
+                      {/* Division Capacity Stats & Occupancy Bar */}
+                      <div className="pt-2.5 mt-1.5 border-t border-border/40 space-y-1.5">
+                        <div className="flex items-center justify-between gap-2 text-[11px]">
+                          <span className="flex items-center gap-1 text-emerald-600 dark:text-emerald-400 font-semibold">
+                            <UserCheck className="w-3.5 h-3.5" /> {deptFilled} Filled
+                          </span>
+                          <span className="flex items-center gap-1 text-amber-600 dark:text-amber-400 font-semibold">
+                            <UserX className="w-3.5 h-3.5" /> {deptVacant} Vacant
+                          </span>
+                          <span className="text-muted-foreground font-medium">Cap: {deptTotal}</span>
+                        </div>
+                        <div className="w-full h-1.5 rounded-full bg-muted overflow-hidden">
+                          <div
+                            className="h-full rounded-full bg-emerald-500 transition-all"
+                            style={{ width: `${fillPct}%` }}
+                          />
+                        </div>
+                      </div>
+                    </CardHeader>
+
+                    {/* Position Nodes & Authentic Hierarchical Tree Branches */}
+                    {!isCollapsed && (
+                      <CardContent className="p-3 space-y-3 flex-1">
+                        {dept.positions.length === 0 ? (
+                          <div className="p-4 text-center text-xs text-muted-foreground italic bg-muted/20 rounded-lg">
+                            No positions matching current filter.
+                          </div>
+                        ) : (
+                          <div className="space-y-3">
+                            {buildDivisionHierarchyTree(dept.positions).roots.map((rootNode) => (
+                              <PositionTreeBranch
+                                key={rootNode.position.id}
+                                node={rootNode}
+                                deptId={dept.id}
+                                deptCode={dept.code}
+                                isAdmin={isAdmin}
+                                isHR={isHR}
+                                onEditPosition={handleOpenEditPosition}
+                                onAddSubordinate={(parentPosId) => handleOpenAddPosition(dept.id, parentPosId)}
+                                onAssignPosition={handleOpenAssignPosition}
+                              />
+                            ))}
+                          </div>
+                        )}
+                      </CardContent>
+                    )}
+                  </Card>
+                );
+              };
+
+              return (
+                <div className="rounded-2xl border border-border/70 bg-gradient-to-b from-muted/20 via-background to-muted/10 p-4 sm:p-6">
+                  {peerDivisions.length > 3 && (
+                    <div className="flex items-center justify-between gap-2 mb-4 text-[11px] text-muted-foreground">
+                      <span className="font-medium">
+                        Showing {peerDivisions.length} peer divisions side-by-side at the same organizational tier
+                      </span>
+                      <span className="hidden sm:inline font-mono text-[10px] bg-muted/60 px-2 py-0.5 rounded-full">
+                        ← Scroll horizontally to view all divisions →
+                      </span>
+                    </div>
+                  )}
+
+                  <div className="overflow-x-auto pb-6 pt-2">
+                    <div className="w-max min-w-full flex flex-col items-center px-4">
+                      {/* Level 0: Statutory Apex Body */}
+                      <div className="flex flex-col items-center">
+                        <div className="p-3.5 px-7 rounded-2xl bg-gradient-to-b from-indigo-50 to-white dark:from-indigo-950/50 dark:to-card border-2 border-indigo-200 dark:border-indigo-800 text-center shadow-sm">
+                          <div className="flex items-center justify-center gap-2 text-indigo-700 dark:text-indigo-400 font-bold text-[11px] uppercase tracking-wider">
+                            <ShieldCheck className="w-4 h-4" /> Statutory Apex Body
+                          </div>
+                          <h3 className="font-bold text-base text-foreground mt-0.5">
+                            Department of Commerce and Industry
+                          </h3>
+                          <p className="text-[11px] text-muted-foreground">
+                            Independent State of Papua New Guinea
+                          </p>
+                        </div>
+                        {/* Stem Line down */}
+                        <div className="w-0.5 h-8 bg-primary/35" />
+                      </div>
+
+                      {/* Level 1: Director General, NISIT */}
+                      <div className="flex flex-col items-center">
+                        <Card className="w-[460px] max-w-[90vw] bg-gradient-to-r from-primary/10 via-card to-card border-2 border-primary/40 shadow-md relative group">
+                          <CardContent className="p-4 flex items-center justify-between gap-4">
+                            <div className="flex items-center gap-3 min-w-0">
+                              <div className="w-12 h-12 rounded-xl bg-primary text-primary-foreground flex items-center justify-center font-bold text-base shadow-sm shrink-0">
+                                {data?.directorGeneral.name
+                                  ? data.directorGeneral.name
+                                      .split(" ")
+                                      .filter((p) => !p.includes("."))
+                                      .slice(0, 2)
+                                      .map((n) => n[0])
+                                      .join("")
+                                      .toUpperCase() || "DG"
+                                  : "DG"}
+                              </div>
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-2">
+                                  <Badge className="bg-primary/20 text-primary border-primary/30 text-[10px] uppercase font-semibold">
+                                    Executive Chief
+                                  </Badge>
+                                  <span className="text-[11px] font-mono text-muted-foreground">
+                                    {(data?.directorGeneral as any)?.gradeLevel || "Grade 20"}
+                                  </span>
+                                </div>
+                                <h4 className="font-bold text-sm text-foreground mt-0.5 truncate">
+                                  {data?.directorGeneral.name ?? "Dr. Jerry Tetaga"}
+                                </h4>
+                                <p className="text-xs text-muted-foreground truncate">
+                                  {data?.directorGeneral.title ?? "Director General, NISIT"}
+                                </p>
+                                <p className="text-[11px] text-primary font-mono truncate">
+                                  {data?.directorGeneral.email ?? "dg@nisit.gov.pg"}
+                                </p>
+                              </div>
+                            </div>
+
+                            <div className="flex flex-col items-end gap-1.5 shrink-0">
+                              {(isAdmin || isHR) && (
+                                <Button
+                                  variant="outline"
+                                  size="sm"
+                                  className="h-7 text-xs bg-background/90 hover:bg-background border-primary/40 text-primary shadow-2xs"
+                                  onClick={() => {
+                                    setCeoName(data?.directorGeneral.name || "Dr. Jerry Tetaga");
+                                    setCeoTitle(data?.directorGeneral.title || "Director General, NISIT");
+                                    setCeoEmail(data?.directorGeneral.email || "dg@nisit.gov.pg");
+                                    setCeoGradeLevel((data?.directorGeneral as any)?.gradeLevel || "Grade 20");
+                                    setCeoEmployeeId(
+                                      (data?.directorGeneral as any)?.employeeId
+                                        ? String((data?.directorGeneral as any).employeeId)
+                                        : "custom"
+                                    );
+                                    setIsEditCeoOpen(true);
+                                  }}
+                                >
+                                  <UserCog className="w-3.5 h-3.5 mr-1 text-primary" /> Change CEO
+                                </Button>
+                              )}
+                            </div>
+                          </CardContent>
+                        </Card>
+
+                        {/* Stem Line down to Office of the Director General (or Peer Divisions) */}
+                        {(officeOfDgDept || peerDivisions.length > 0) && (
+                          <div className="w-0.5 h-8 bg-primary/35" />
                         )}
                       </div>
-                    </CardContent>
-                  </Card>
 
-                  {/* Stem Line down to horizontal distributor */}
-                  <div className="w-0.5 h-8 bg-border" />
-                </div>
-
-                {/* Level 2: Divisions & Departments Tree Grid */}
-                <div className="w-full relative">
-                  {/* Horizontal Connector Bar */}
-                  <div className="hidden lg:block absolute top-0 left-12 right-12 h-0.5 bg-border" />
-
-                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 pt-6">
-                    {displayedDepts.map((dept) => {
-                      const isCollapsed = collapsedDepts[dept.id] ?? false;
-                      const deptFilled = dept.positions.reduce((acc, p) => acc + p.filledCount, 0);
-                      const deptTotal = dept.positions.reduce((acc, p) => acc + p.totalCount, 0);
-                      const deptVacant = Math.max(0, deptTotal - deptFilled);
-
-                      return (
-                        <div key={dept.id} className="flex flex-col relative">
-                          {/* Top connector pin */}
-                          <div className="hidden lg:block w-0.5 h-6 bg-border mx-auto -mt-6" />
-
-                          <Card className="border-2 border-border hover:border-primary/50 transition-all shadow-sm flex flex-col h-full bg-card" data-testid={`card-org-department-${dept.id}`}>
-                            {/* Department Node Header */}
-                            <CardHeader role="button" tabIndex={0} onClick={() => { setSelectedDeptId(dept.id); setActiveTab("roster"); }} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setSelectedDeptId(dept.id); setActiveTab("roster"); } }} className="p-4 bg-muted/30 border-b border-border/60 pb-3 cursor-pointer">
-                              <div className="flex items-start justify-between gap-2">
-                                <div className="flex items-center gap-2.5">
-                                  <div className="p-2 rounded-lg bg-primary/10 text-primary shrink-0">
-                                    <Building2 className="w-4 h-4" />
-                                  </div>
-                                  <div>
-                                    <CardTitle className="text-sm font-bold text-foreground leading-snug">
-                                      {dept.name}
-                                    </CardTitle>
-                                    <span className="text-[10px] font-mono text-muted-foreground uppercase">{dept.code}</span>
-                                  </div>
-                                </div>
-                                <div className="flex items-center gap-1">
-                                  {(isAdmin || isHR) && (
-                                    <>
-                                      <Button
-                                        variant="ghost"
-                                        size="sm"
-                                        className="h-6 w-6 p-0 text-muted-foreground hover:text-primary hover:bg-primary/10"
-                                        onClick={(e) => {
-                                          e.stopPropagation();
-                                          handleOpenEditDivision(dept);
-                                        }}
-                                        title="Configure this division"
-                                      >
-                                        <Edit3 className="h-3 w-3" />
-                                      </Button>
-                                      <Button
-                                        variant="ghost"
-                                        size="sm"
-                                        className="h-6 px-1.5 text-[10px] text-primary hover:bg-primary/10"
-                                        onClick={(e) => {
-                                          e.stopPropagation();
-                                          handleOpenAddPosition(dept.id);
-                                        }}
-                                        title="Add new position to this division"
-                                      >
-                                        <Plus className="h-3 w-3 mr-0.5" />
-                                        Position
-                                      </Button>
-                                    </>
-                                  )}
-                                  <Button
-                                    variant="ghost"
-                                    size="sm"
-                                    className="h-6 w-6 p-0 text-muted-foreground"
-                                    onClick={(event) => { event.stopPropagation(); toggleDeptCollapse(dept.id); }}
-                                  >
-                                    {isCollapsed ? <ChevronRight className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
-                                  </Button>
-                                </div>
-                              </div>
-
-                              {/* Department Capacity Stats */}
-                              <div className="flex items-center justify-between gap-2 pt-2 mt-1 border-t border-border/40 text-[11px]">
-                                <span className="flex items-center gap-1 text-emerald-600 dark:text-emerald-400 font-semibold">
-                                  <UserCheck className="w-3.5 h-3.5" /> {deptFilled} Filled
-                                </span>
-                                <span className="flex items-center gap-1 text-amber-600 dark:text-amber-400 font-semibold">
-                                  <UserX className="w-3.5 h-3.5" /> {deptVacant} Vacant
-                                </span>
-                                <span className="text-muted-foreground">Cap: {deptTotal}</span>
-                              </div>
-                            </CardHeader>
-
-                            {/* Position Nodes & Authentic Hierarchical Tree Branches */}
-                            {!isCollapsed && (
-                              <CardContent className="p-3.5 space-y-3.5 flex-1">
-                                {dept.positions.length === 0 ? (
-                                  <div className="p-4 text-center text-xs text-muted-foreground italic bg-muted/20 rounded-lg">
-                                    No positions matching current filter.
-                                  </div>
-                                ) : (
-                                  <div className="space-y-3.5">
-                                    {buildDivisionHierarchyTree(dept.positions).roots.map((rootNode) => (
-                                      <PositionTreeBranch
-                                        key={rootNode.position.id}
-                                        node={rootNode}
-                                        deptId={dept.id}
-                                        deptCode={dept.code}
-                                        isAdmin={isAdmin}
-                                        isHR={isHR}
-                                        onEditPosition={handleOpenEditPosition}
-                                        onAddSubordinate={(parentPosId) => handleOpenAddPosition(dept.id, parentPosId)}
-                                        onAssignPosition={handleOpenAssignPosition}
-                                      />
-                                    ))}
-                                  </div>
-                                )}
-                              </CardContent>
-                            )}
-                          </Card>
+                      {/* Level 2: Office of the Director General (Directly below DG) */}
+                      {officeOfDgDept && (
+                        <div className="flex flex-col items-center">
+                          <div className="w-[460px] max-w-[90vw]">
+                            {renderDivisionCard(officeOfDgDept, "border-t-indigo-600", true)}
+                          </div>
+                          {peerDivisions.length > 0 && <div className="w-0.5 h-9 bg-primary/35" />}
                         </div>
-                      );
-                    })}
+                      )}
+
+                      {/* Level 3: All Other Divisions on ONE Equal Horizontal Row */}
+                      {peerDivisions.length > 0 && (
+                        <div className="flex items-start justify-center">
+                          {peerDivisions.map((dept, idx) => {
+                            const isFirst = idx === 0;
+                            const isLast = idx === peerDivisions.length - 1;
+                            const isOnly = peerDivisions.length === 1;
+                            const accent = DIVISION_ACCENTS[idx % DIVISION_ACCENTS.length];
+
+                            return (
+                              <div
+                                key={dept.id}
+                                className="relative pt-7 px-2.5 w-[345px] shrink-0 flex flex-col"
+                              >
+                                {/* Horizontal org-chart connector bar segment */}
+                                {!isOnly && (
+                                  <div
+                                    className={`absolute top-0 h-0.5 bg-primary/35 ${
+                                      isFirst
+                                        ? "left-1/2 right-0"
+                                        : isLast
+                                          ? "left-0 right-1/2"
+                                          : "left-0 right-0"
+                                    }`}
+                                  />
+                                )}
+                                {/* Vertical drop stem into this division card */}
+                                <div className="absolute top-0 left-1/2 -translate-x-1/2 w-0.5 h-7 bg-primary/35" />
+
+                                {renderDivisionCard(dept, accent, false)}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
                   </div>
                 </div>
-              </div>
-            </div>
+              );
+            })()}
           </TabsContent>
 
           {/* TAB 2: DEPARTMENT ROSTER GRID */}

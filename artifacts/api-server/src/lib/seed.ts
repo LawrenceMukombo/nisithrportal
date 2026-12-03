@@ -2393,19 +2393,10 @@ export async function alignOrganizationalPositionsAndHierarchy(): Promise<void> 
       { positionCode: "NISIT-POS-RSD-020", title: "Waste & Emergency Preparedness Officer", departmentId: 7, gradeLevel: "Grade 12", totalCount: 1, reportsToTitle: "Senior Officer - Waste Management & Emergency Prep." },
     ];
 
+    // 2. Insert-if-not-exists only: never overwrite user-edited positions on restart
     for (const p of establishmentPositions) {
-      const [existing] = await db.select().from(positionsTable).where(eq(positionsTable.positionCode, p.positionCode));
-      if (existing) {
-        await db.update(positionsTable).set({
-          title: p.title,
-          departmentId: p.departmentId,
-          gradeLevel: p.gradeLevel,
-          totalCount: p.totalCount,
-          reportsToTitle: p.reportsToTitle,
-          status: 'active',
-          updatedAt: new Date(),
-        }).where(eq(positionsTable.id, existing.id));
-      } else {
+      const [existing] = await db.select({ id: positionsTable.id }).from(positionsTable).where(eq(positionsTable.positionCode, p.positionCode));
+      if (!existing) {
         await db.insert(positionsTable).values({
           positionCode: p.positionCode,
           title: p.title,
@@ -2418,60 +2409,48 @@ export async function alignOrganizationalPositionsAndHierarchy(): Promise<void> 
       }
     }
 
-    // 3. Map active incumbents to their corresponding substantive positions
-    const [dgPos] = await db.select().from(positionsTable).where(eq(positionsTable.positionCode, 'NISIT-POS-ODG-001'));
-    const [finMgrPos] = await db.select().from(positionsTable).where(eq(positionsTable.positionCode, 'NISIT-POS-CSD-017'));
-    const [hrOffPos] = await db.select().from(positionsTable).where(eq(positionsTable.positionCode, 'NISIT-POS-CSD-004'));
-    const [hraMgrPos] = await db.select().from(positionsTable).where(eq(positionsTable.positionCode, 'NISIT-POS-CSD-003'));
-    const [snrItPos] = await db.select().from(positionsTable).where(eq(positionsTable.positionCode, 'NISIT-POS-CSD-022'));
-    const [itOffPos] = await db.select().from(positionsTable).where(eq(positionsTable.positionCode, 'NISIT-POS-CSD-023'));
-    const [cabMgrPos] = await db.select().from(positionsTable).where(eq(positionsTable.positionCode, 'NISIT-POS-ACD-017'));
-    const [stdCoordPos] = await db.select().from(positionsTable).where(eq(positionsTable.positionCode, 'NISIT-POS-SDD-004'));
-    const [metroPos] = await db.select().from(positionsTable).where(eq(positionsTable.positionCode, 'NISIT-POS-MD-004'));
-
-    if (dgPos) await db.update(employeesTable).set({ positionId: dgPos.id, departmentId: 1, gradeLevel: dgPos.gradeLevel }).where(eq(employeesTable.id, 1));
-    if (finMgrPos) await db.update(employeesTable).set({ positionId: finMgrPos.id, departmentId: 2, gradeLevel: finMgrPos.gradeLevel }).where(eq(employeesTable.id, 2));
-    if (hrOffPos) await db.update(employeesTable).set({ positionId: hrOffPos.id, departmentId: 2, gradeLevel: hrOffPos.gradeLevel }).where(eq(employeesTable.id, 7));
-    if (hraMgrPos) await db.update(employeesTable).set({ positionId: hraMgrPos.id, departmentId: 2, gradeLevel: hraMgrPos.gradeLevel }).where(eq(employeesTable.id, 4));
-    if (snrItPos) await db.update(employeesTable).set({ positionId: snrItPos.id, departmentId: 2, gradeLevel: snrItPos.gradeLevel }).where(eq(employeesTable.id, 3));
-    if (itOffPos) {
-      await db.update(employeesTable).set({ positionId: itOffPos.id, departmentId: 2, gradeLevel: itOffPos.gradeLevel }).where(eq(employeesTable.id, 10));
-      await db.update(employeesTable).set({ positionId: itOffPos.id, departmentId: 2, gradeLevel: itOffPos.gradeLevel }).where(eq(employeesTable.id, 8));
-    }
-    if (cabMgrPos) await db.update(employeesTable).set({ positionId: cabMgrPos.id, departmentId: 3, gradeLevel: cabMgrPos.gradeLevel }).where(eq(employeesTable.id, 9));
-    if (stdCoordPos) await db.update(employeesTable).set({ positionId: stdCoordPos.id, departmentId: 5, gradeLevel: stdCoordPos.gradeLevel }).where(eq(employeesTable.id, 5));
-    if (metroPos) await db.update(employeesTable).set({ positionId: metroPos.id, departmentId: 6, gradeLevel: metroPos.gradeLevel }).where(eq(employeesTable.id, 6));
-
-    // 4. Update Director General Apex Executive Configuration
+    // 3. Only initialize Director General Apex Executive Configuration if NOT already configured by admin
     if (agency) {
       const currentConfig = (agency.configuration as Record<string, any> | null) || {};
-      await db.update(agenciesTable).set({
-        configuration: {
-          ...currentConfig,
-          directorGeneral: {
-            name: 'Margaret Mala Tolo',
-            title: 'Director General, NISIT',
-            email: 'm.tolo@nisit.gov.pg',
-            gradeLevel: 'Grade 20',
-            employeeId: 1,
-          },
-        },
-        updatedAt: new Date(),
-      }).where(eq(agenciesTable.id, agency.id));
+      if (!currentConfig.directorGeneral || !currentConfig.directorGeneral.name) {
+        const [dgPos] = await db.select().from(positionsTable).where(eq(positionsTable.positionCode, 'NISIT-POS-ODG-001'));
+        let dgEmp = null;
+        if (dgPos) {
+          [dgEmp] = await db
+            .select()
+            .from(employeesTable)
+            .where(and(eq(employeesTable.positionId, dgPos.id), eq(employeesTable.status, 'active')))
+            .limit(1);
+        }
+        if (dgEmp) {
+          await db.update(agenciesTable).set({
+            configuration: {
+              ...currentConfig,
+              directorGeneral: {
+                name: dgEmp.name,
+                title: dgPos?.title || 'Director General, NISIT',
+                email: dgEmp.email || '',
+                gradeLevel: dgEmp.gradeLevel || 'Grade 20',
+                employeeId: dgEmp.id,
+              },
+            },
+            updatedAt: new Date(),
+          }).where(eq(agenciesTable.id, agency.id));
+        }
+      }
     }
 
-    // 5. Recalculate filledCount on all positions and archive legacy unassigned boilerplate positions
-    const validCodes = establishmentPositions.map(p => p.positionCode);
+    // 4. Recalculate filledCount on all positions without overwriting custom position statuses
     const allEmps = await db.select().from(employeesTable).where(eq(employeesTable.status, 'active'));
     const allPositions = await db.select().from(positionsTable);
     for (const pos of allPositions) {
       const filled = allEmps.filter(e => e.positionId === pos.id).length;
-      const isEstablishment = pos.positionCode && validCodes.includes(pos.positionCode);
-      const newStatus = isEstablishment ? 'active' : (filled > 0 ? 'active' : 'archived');
-      await db.update(positionsTable).set({ filledCount: filled, status: newStatus }).where(eq(positionsTable.id, pos.id));
+      if (pos.filledCount !== filled) {
+        await db.update(positionsTable).set({ filledCount: filled }).where(eq(positionsTable.id, pos.id));
+      }
     }
 
-    // 6. Explicitly resolve and link parentPositionId on every establishment position
+    // 5. Link missing parentPositionId only (never overwrite user-configured reporting lines)
     const activePositions = await db.select().from(positionsTable).where(eq(positionsTable.status, 'active'));
     const titleToPosMap = new Map<string, typeof positionsTable.$inferSelect>();
     for (const p of activePositions) {
@@ -2479,6 +2458,7 @@ export async function alignOrganizationalPositionsAndHierarchy(): Promise<void> 
     }
 
     for (const pos of activePositions) {
+      if (pos.parentPositionId != null) continue;
       let parentId: number | null = null;
       if (pos.reportsToTitle && pos.reportsToTitle.trim().toLowerCase() !== "nisit council") {
         const parentPos = titleToPosMap.get(pos.reportsToTitle.trim().toLowerCase());

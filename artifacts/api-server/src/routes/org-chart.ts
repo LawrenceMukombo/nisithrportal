@@ -186,13 +186,36 @@ router.get("/org-chart", authMiddleware, async (req, res): Promise<void> => {
     );
     const totalVacancies = Math.max(0, totalApprovedPositions - totalFilledPositions);
 
-    const directorGeneral = config.directorGeneral || {
-      title: "Director General & Chief Executive Officer",
-      name: "Dr. Jerry Tetaga",
-      email: "dg@nisit.gov.pg",
-      gradeLevel: "Grade 20",
-      employeeId: null,
-    };
+    // Resolve Director General live from employee register when employeeId is linked
+    const savedDg = config.directorGeneral || null;
+    const linkedDgEmp = savedDg?.employeeId
+      ? employees.find((e) => e.id === Number(savedDg.employeeId)) ?? null
+      : null;
+
+    // Fallback: if no saved DG exists, look for the active employee holding the Director General position
+    const dgPosition = positions.find(
+      (p) => p.positionCode === "NISIT-POS-ODG-001" || p.title.toLowerCase().includes("director general")
+    );
+    const posDgEmp = !savedDg && dgPosition
+      ? employees.find((e) => e.positionId === dgPosition.id) ?? null
+      : null;
+
+    const resolvedDgEmp = linkedDgEmp ?? posDgEmp;
+    const directorGeneral = savedDg
+      ? {
+          title: savedDg.title || "Director General, NISIT",
+          name: resolvedDgEmp?.name || savedDg.name,
+          email: resolvedDgEmp?.email ?? savedDg.email ?? "",
+          gradeLevel: resolvedDgEmp?.gradeLevel || savedDg.gradeLevel || "Grade 20",
+          employeeId: resolvedDgEmp?.id ?? (savedDg.employeeId ? Number(savedDg.employeeId) : null),
+        }
+      : {
+          title: dgPosition?.title || "Director General, NISIT",
+          name: resolvedDgEmp?.name || "Unassigned",
+          email: resolvedDgEmp?.email || "",
+          gradeLevel: resolvedDgEmp?.gradeLevel || "Grade 20",
+          employeeId: resolvedDgEmp?.id ?? null,
+        };
 
     res.json({
       agency: {
@@ -230,11 +253,24 @@ router.get("/org-chart", authMiddleware, async (req, res): Promise<void> => {
   }
 });
 
-// PUT /api/org-chart/executive - Update Director General / CEO details
-router.put("/org-chart/executive", authMiddleware, requireRole("admin", "hr_officer"), async (req, res): Promise<void> => {
+// PUT /api/org-chart/executive - Update Director General / CEO details (persisted from employee register)
+router.put("/org-chart/executive", authMiddleware, requireRole("admin", "hr_manager", "hr_officer"), async (req, res): Promise<void> => {
   try {
     const { name, title, email, gradeLevel, employeeId } = req.body;
-    if (!name || !title) {
+    const parsedEmployeeId = employeeId ? Number(employeeId) : null;
+
+    let linkedEmp = null;
+    if (parsedEmployeeId && !Number.isNaN(parsedEmployeeId)) {
+      [linkedEmp] = await db
+        .select()
+        .from(employeesTable)
+        .where(eq(employeesTable.id, parsedEmployeeId))
+        .limit(1);
+    }
+
+    const resolvedName = linkedEmp?.name || (name ? String(name).trim() : "");
+    const resolvedTitle = title ? String(title).trim() : "Director General, NISIT";
+    if (!resolvedName || !resolvedTitle) {
       res.status(400).json({ error: "Name and title are required for the executive position" });
       return;
     }
@@ -247,11 +283,11 @@ router.put("/org-chart/executive", authMiddleware, requireRole("admin", "hr_offi
 
     const existingConfig = (agency.configuration as Record<string, any> | null) ?? {};
     const updatedDirectorGeneral = {
-      name: String(name).trim(),
-      title: String(title).trim(),
-      email: email ? String(email).trim() : "dg@nisit.gov.pg",
-      gradeLevel: gradeLevel ? String(gradeLevel).trim() : "Grade 20",
-      employeeId: employeeId ? Number(employeeId) : null,
+      name: resolvedName,
+      title: resolvedTitle,
+      email: linkedEmp?.email ?? (email ? String(email).trim() : ""),
+      gradeLevel: linkedEmp?.gradeLevel || (gradeLevel ? String(gradeLevel).trim() : "Grade 20"),
+      employeeId: linkedEmp?.id ?? parsedEmployeeId,
     };
 
     const updatedConfig = {

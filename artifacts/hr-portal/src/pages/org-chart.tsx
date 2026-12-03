@@ -2365,14 +2365,16 @@ export default function OrgChartPage() {
                                   </span>
                                 </div>
                                 <h4 className="font-bold text-sm text-foreground mt-0.5 truncate">
-                                  {data?.directorGeneral.name ?? "Dr. Jerry Tetaga"}
+                                  {data?.directorGeneral.name || "Unassigned"}
                                 </h4>
                                 <p className="text-xs text-muted-foreground truncate">
-                                  {data?.directorGeneral.title ?? "Director General, NISIT"}
+                                  {data?.directorGeneral.title || "Director General, NISIT"}
                                 </p>
-                                <p className="text-[11px] text-primary font-mono truncate">
-                                  {data?.directorGeneral.email ?? "dg@nisit.gov.pg"}
-                                </p>
+                                {data?.directorGeneral.email && (
+                                  <p className="text-[11px] text-primary font-mono truncate">
+                                    {data.directorGeneral.email}
+                                  </p>
+                                )}
                               </div>
                             </div>
 
@@ -2383,9 +2385,9 @@ export default function OrgChartPage() {
                                   size="sm"
                                   className="h-7 text-xs bg-background/90 hover:bg-background border-primary/40 text-primary shadow-2xs"
                                   onClick={() => {
-                                    setCeoName(data?.directorGeneral.name || "Dr. Jerry Tetaga");
+                                    setCeoName(data?.directorGeneral.name || "");
                                     setCeoTitle(data?.directorGeneral.title || "Director General, NISIT");
-                                    setCeoEmail(data?.directorGeneral.email || "dg@nisit.gov.pg");
+                                    setCeoEmail(data?.directorGeneral.email || "");
                                     setCeoGradeLevel((data?.directorGeneral as any)?.gradeLevel || "Grade 20");
                                     setCeoEmployeeId(
                                       (data?.directorGeneral as any)?.employeeId

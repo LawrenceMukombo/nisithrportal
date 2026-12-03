@@ -1,6 +1,7 @@
 import { Router, type IRouter } from "express";
 import { eq, and, or, ilike, desc, sql } from "drizzle-orm";
-import { db, employeesTable, departmentsTable, positionsTable, employeePositionHistoryTable, usersTable, employeeSalaryProfilesTable, leaveBalancesTable, leaveTypesTable } from "@workspace/db";
+import { db, employeesTable, departmentsTable, positionsTable, employeePositionHistoryTable, usersTable, employeeSalaryProfilesTable, leaveBalancesTable, leaveTypesTable, auditLogTable } from "@workspace/db";
+import { z } from "zod";
 import { authMiddleware, requireRole, parseIntParam } from "../middlewares/auth";
 import { getTenantAgencyId, assertTenantAccess } from "../middlewares/tenant";
 import { writeAuditLog } from "../lib/audit";
@@ -96,6 +97,133 @@ router.get("/employees/me", authMiddleware, async (req, res): Promise<void> => {
     });
   } catch (error) {
     res.status(500).json({ error: "Failed to fetch profile" });
+  }
+});
+
+// PATCH /api/employees/me - Self-service update of strictly allowed personal/contact fields (100% audited)
+const SelfUpdateEmployeeSchema = z.object({
+  phone: z.string().max(40).nullable().optional(),
+  residentialAddress: z.string().max(300).nullable().optional(),
+  postalAddress: z.string().max(300).nullable().optional(),
+  city: z.string().max(100).nullable().optional(),
+  province: z.string().max(100).nullable().optional(),
+  maritalStatus: z.string().max(50).nullable().optional(),
+  emergencyContactName: z.string().max(150).nullable().optional(),
+  emergencyContactRelationship: z.string().max(80).nullable().optional(),
+  emergencyContactPhone: z.string().max(40).nullable().optional(),
+  emergencyContactAddress: z.string().max(300).nullable().optional(),
+});
+
+router.patch("/employees/me", authMiddleware, async (req, res): Promise<void> => {
+  try {
+    const userId = req.user?.userId;
+    if (!userId) {
+      res.status(401).json({ error: "Unauthorized" });
+      return;
+    }
+
+    const parsed = SelfUpdateEmployeeSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || "Invalid profile update fields" });
+      return;
+    }
+
+    const [user] = await db
+      .select({ id: usersTable.id, email: usersTable.email, employeeId: usersTable.employeeId, agencyId: usersTable.agencyId })
+      .from(usersTable)
+      .where(eq(usersTable.id, userId))
+      .limit(1);
+
+    if (!user) {
+      res.status(404).json({ error: "User not found" });
+      return;
+    }
+
+    let emp = null;
+    if (user.employeeId) {
+      [emp] = await db.select().from(employeesTable).where(eq(employeesTable.id, user.employeeId)).limit(1);
+    }
+    if (!emp && user.email) {
+      [emp] = await db.select().from(employeesTable).where(eq(employeesTable.email, user.email)).limit(1);
+    }
+    if (!emp) {
+      res.status(404).json({ error: "No employee master record linked to your account" });
+      return;
+    }
+
+    const updateFields: Record<string, any> = {};
+    const changedFields: Record<string, { before: string | null; after: string | null }> = {};
+
+    for (const [key, rawVal] of Object.entries(parsed.data)) {
+      if (rawVal === undefined) continue;
+      const nextVal = rawVal === null ? null : (String(rawVal).trim() || null);
+      const prevVal = (emp as Record<string, any>)[key] ?? null;
+      if (nextVal !== prevVal) {
+        updateFields[key] = nextVal;
+        changedFields[key] = { before: prevVal, after: nextVal };
+      }
+    }
+
+    if (Object.keys(updateFields).length === 0) {
+      res.json({ success: true, employee: emp, changedFields: {} });
+      return;
+    }
+
+    updateFields.updatedAt = new Date();
+    const [updated] = await db
+      .update(employeesTable)
+      .set(updateFields)
+      .where(eq(employeesTable.id, emp.id))
+      .returning();
+
+    await writeAuditLog({
+      performedById: userId,
+      performedByEmail: req.user?.email ?? user.email,
+      targetUserId: userId,
+      targetEmail: emp.email ?? user.email,
+      actionType: "employee_self_update",
+      outcome: "success",
+      details: {
+        employeeId: emp.id,
+        employeeNumber: emp.employeeNumber,
+        changedFields,
+      },
+      agencyId: emp.agencyId ?? user.agencyId ?? 1,
+    });
+
+    res.json({ success: true, employee: updated, changedFields });
+  } catch (error) {
+    logger.error({ err: error }, "PATCH /employees/me failed");
+    res.status(500).json({ error: "Failed to update your profile" });
+  }
+});
+
+// GET /api/employees/me/activity - Logged-in employee's own audit trail
+router.get("/employees/me/activity", authMiddleware, async (req, res): Promise<void> => {
+  try {
+    const userId = req.user?.userId;
+    if (!userId) {
+      res.status(401).json({ error: "Unauthorized" });
+      return;
+    }
+
+    const rows = await db
+      .select({
+        id: auditLogTable.id,
+        actionType: auditLogTable.actionType,
+        outcome: auditLogTable.outcome,
+        details: auditLogTable.details,
+        createdAt: auditLogTable.createdAt,
+      })
+      .from(auditLogTable)
+      .where(eq(auditLogTable.performedById, userId))
+      .orderBy(desc(auditLogTable.createdAt))
+      .limit(50);
+
+    res.json(rows);
+  } catch (error) {
+    logger.error({ err: error }, "GET /employees/me/activity failed");
+    res.status(500).json({ error: "Failed to load your activity history" });
   }
 });
 
@@ -436,6 +564,15 @@ router.get("/employees/:id", authMiddleware, async (req, res): Promise<void> => 
       return;
     }
     if (!await canReadEmployee(req, id)) {
+      await writeAuditLog({
+        performedById: req.user?.userId ?? null,
+        performedByEmail: req.user?.email ?? null,
+        targetEmail: employee.email ?? null,
+        actionType: "employee_unauthorized_access",
+        outcome: "rejected",
+        details: { attemptedEmployeeId: id, route: "GET /api/employees/:id", role: req.user?.roleName ?? null },
+        agencyId: getTenantAgencyId(req) ?? 1,
+      });
       res.status(403).json({ error: "Forbidden: no access to this employee record" });
       return;
     }
@@ -465,6 +602,14 @@ router.get("/employees/:id/history", authMiddleware, async (req, res): Promise<v
       return;
     }
     if (!await canReadEmployee(req, id)) {
+      await writeAuditLog({
+        performedById: req.user?.userId ?? null,
+        performedByEmail: req.user?.email ?? null,
+        actionType: "employee_unauthorized_access",
+        outcome: "rejected",
+        details: { attemptedEmployeeId: id, route: "GET /api/employees/:id/history", role: req.user?.roleName ?? null },
+        agencyId: getTenantAgencyId(req) ?? 1,
+      });
       res.status(403).json({ error: "Forbidden: no access to this employee history" });
       return;
     }

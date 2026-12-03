@@ -24,7 +24,15 @@ export type AuditActionType =
   | "position_update"
   | "position_delete"
   | "department_create"
-  | "department_update";
+  | "department_update"
+  | "role_create"
+  | "role_delete"
+  | "session_revoked"
+  | "employee_self_update"
+  | "employee_unauthorized_access"
+  | "employee_attendance_punch"
+  | "employee_leave_request"
+  | "employee_document_action";
 
 export type AuditOutcome = "success" | "rejected";
 

@@ -22,6 +22,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogD
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { AppLayout } from "@/layouts/app-layout";
 import { useRole } from "@/contexts/use-auth";
 import { getAuthHeader } from "@/lib/api-config";
@@ -128,6 +129,64 @@ export default function EmployeeDetailPage() {
   const [isTestingPunch, setIsTestingPunch] = useState(false);
   const [testResult, setTestResult] = useState<any>(null);
   const [credentialSlipOpen, setCredentialSlipOpen] = useState(false);
+
+  // Portal login account provisioning state
+  const [portalAccount, setPortalAccount] = useState<{
+    id: number;
+    email: string;
+    roleName: string | null;
+    status: string;
+    lastLoginAt?: string | null;
+  } | null>(null);
+  const [createAccountOpen, setCreateAccountOpen] = useState(false);
+  const [acctEmail, setAcctEmail] = useState("");
+  const [acctPassword, setAcctPassword] = useState("");
+  const [acctRole, setAcctRole] = useState("employee");
+  const [creatingAccount, setCreatingAccount] = useState(false);
+
+  useEffect(() => {
+    if (!employeeId || !(isAdmin || isHR)) return;
+    fetch(`/api/employees/${employeeId}/account`, { headers: getAuthHeader() })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (data?.hasAccount && data.account) setPortalAccount(data.account);
+        else setPortalAccount(null);
+      })
+      .catch(() => {});
+  }, [employeeId, isAdmin, isHR]);
+
+  const handleProvisionAccount = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!employeeId) return;
+    setCreatingAccount(true);
+    try {
+      const res = await fetch(`/api/employees/${employeeId}/create-account`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...getAuthHeader() },
+        body: JSON.stringify({
+          email: acctEmail.trim(),
+          password: acctPassword,
+          roleName: acctRole,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast({ title: "Failed to create login", description: data.error || "Could not provision account.", variant: "destructive" });
+        return;
+      }
+      setPortalAccount(data.account);
+      setCreateAccountOpen(false);
+      setAcctPassword("");
+      toast({
+        title: "Portal login created!",
+        description: `${employee?.name} can now log in using ${data.account.email}.`,
+      });
+    } catch {
+      toast({ title: "Error", description: "Unable to reach server.", variant: "destructive" });
+    } finally {
+      setCreatingAccount(false);
+    }
+  };
 
   useEffect(() => {
     if (employee) {
@@ -310,9 +369,31 @@ export default function EmployeeDetailPage() {
             <ArrowLeft className="h-4 w-4 mr-1" /> Back to Employees
           </Button>
           {(isAdmin || isHR) && (
-            <Button size="sm" variant="outline" onClick={() => setLocation(`/employees/edit/${employee.id}`)}>
-              <Edit className="h-4 w-4 mr-1.5" /> Edit Master Record
-            </Button>
+            <div className="flex items-center gap-2 flex-wrap">
+              {portalAccount ? (
+                <Badge variant="outline" className="h-8 px-3 border-emerald-500/50 text-emerald-700 dark:text-emerald-400 bg-emerald-500/10 gap-1.5 text-xs">
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  Login Active ({portalAccount.email})
+                </Badge>
+              ) : (
+                <Button
+                  size="sm"
+                  variant="default"
+                  onClick={() => {
+                    setAcctEmail(employee.email || "");
+                    setAcctPassword("");
+                    setAcctRole("employee");
+                    setCreateAccountOpen(true);
+                  }}
+                  data-testid="button-create-employee-login"
+                >
+                  <KeyRound className="h-4 w-4 mr-1.5" /> Create Portal Login
+                </Button>
+              )}
+              <Button size="sm" variant="outline" onClick={() => setLocation(`/employees/edit/${employee.id}`)}>
+                <Edit className="h-4 w-4 mr-1.5" /> Edit Master Record
+              </Button>
+            </div>
           )}
         </div>
 
@@ -1340,6 +1421,79 @@ export default function EmployeeDetailPage() {
             </DialogFooter>
           </DialogContent>
         </Dialog>
+      {/* Modal: Provision Portal Login Account for Employee */}
+      <Dialog open={createAccountOpen} onOpenChange={setCreateAccountOpen}>
+        <DialogContent className="sm:max-w-md">
+          <form onSubmit={handleProvisionAccount}>
+            <DialogHeader>
+              <DialogTitle className="flex items-center gap-2">
+                <KeyRound className="h-5 w-5 text-primary" />
+                Create Portal Login Account
+              </DialogTitle>
+              <DialogDescription>
+                Give <strong>{employee.name}</strong> login access to check their profile, leave balances, payslips, and register attendance.
+              </DialogDescription>
+            </DialogHeader>
+            <div className="space-y-3 py-4">
+              <div>
+                <Label className="text-xs font-semibold block mb-1">Login Email *</Label>
+                <Input
+                  type="email"
+                  value={acctEmail}
+                  onChange={(e) => setAcctEmail(e.target.value)}
+                  placeholder="officer@nisit.gov.pg"
+                  required
+                />
+              </div>
+              <div>
+                <Label className="text-xs font-semibold block mb-1">Initial Password (min 8 chars) *</Label>
+                <div className="flex gap-2">
+                  <Input
+                    type="text"
+                    value={acctPassword}
+                    onChange={(e) => setAcctPassword(e.target.value)}
+                    placeholder="Enter temporary password..."
+                    minLength={8}
+                    required
+                  />
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setAcctPassword(`Nisit@${Math.floor(1000 + Math.random() * 9000)}`)}
+                  >
+                    Generate
+                  </Button>
+                </div>
+              </div>
+              <div>
+                <Label className="text-xs font-semibold block mb-1">Portal Role *</Label>
+                <Select value={acctRole} onValueChange={setAcctRole}>
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="employee">Employee (Staff Self-Service)</SelectItem>
+                    <SelectItem value="hr_officer">HR Officer</SelectItem>
+                    <SelectItem value="hiring_manager">Hiring Manager</SelectItem>
+                    <SelectItem value="executive">Executive</SelectItem>
+                    {isAdmin && <SelectItem value="admin">System Admin</SelectItem>}
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={() => setCreateAccountOpen(false)}>
+                Cancel
+              </Button>
+              <Button type="submit" disabled={creatingAccount}>
+                {creatingAccount ? "Creating..." : "Create Login Account"}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
       </div>
     </AppLayout>
   );

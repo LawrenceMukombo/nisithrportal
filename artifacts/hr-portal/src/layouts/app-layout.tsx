@@ -248,6 +248,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
     hr_officer: "HR Officer",
     hiring_manager: "Hiring Manager",
     executive: "Executive",
+    employee: "Employee (Staff)",
     applicant: "Applicant",
   };
 

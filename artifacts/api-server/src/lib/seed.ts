@@ -10,6 +10,7 @@ const DEFAULT_ROLES = [
   { name: "hr_officer", permissions: { jobs: true, applications: true, candidates: true, employees: true, contracts: true, documents: ["read", "create", "delete", "sign", "stamp"] } },
   { name: "hiring_manager", permissions: { applications: ["read", "review", "screen", "interview", "shortlist"], candidates: ["read"] } },
   { name: "executive", permissions: { dashboard: true, employees: ["read"], contracts: ["read"], documents: ["read", "sign", "stamp"], applications: ["read", "hire"] } },
+  { name: "employee", permissions: { dashboard: true, documents: ["read", "create"], jobs: ["read"] } },
   { name: "applicant", permissions: { jobs: ["read"], applications: ["create", "read"] } },
 ];
 
@@ -30,6 +31,9 @@ const DEFAULT_PERMISSION_GRANTS = [
   { role: "executive", resource: "documents", action: "sign", scope: "organisation" },
   { role: "executive", resource: "documents", action: "stamp", scope: "organisation" },
   { role: "executive", resource: "documents", action: "read", scope: "organisation" },
+
+  { role: "employee", resource: "documents", action: "read", scope: "own" },
+  { role: "employee", resource: "documents", action: "create", scope: "own" },
 
   // Job application recruitment workflow accountability
   { role: "admin", resource: "applications", action: "screen", scope: "organisation" },

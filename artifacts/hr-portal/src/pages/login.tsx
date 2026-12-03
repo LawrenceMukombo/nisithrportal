@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
@@ -7,6 +7,7 @@ import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useAuth } from "@/contexts/use-auth";
 import { decodeToken } from "@/lib/api-config";
 import { useLogin } from "@workspace/api-client-react";
@@ -23,6 +24,41 @@ export default function LoginPage() {
   const [, setLocation] = useLocation();
   const { login } = useAuth();
   const { toast } = useToast();
+  const [activateOpen, setActivateOpen] = useState(false);
+  const [staffEmail, setStaffEmail] = useState("");
+  const [staffEmpNumber, setStaffEmpNumber] = useState("");
+  const [staffPassword, setStaffPassword] = useState("");
+  const [activating, setActivating] = useState(false);
+
+  const handleStaffActivate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setActivating(true);
+    try {
+      const res = await fetch("/api/auth/employee-register", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          email: staffEmail.trim(),
+          employeeNumber: staffEmpNumber.trim(),
+          password: staffPassword,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast({ title: "Activation failed", description: data.error || "Could not activate account.", variant: "destructive" });
+        return;
+      }
+      toast({ title: "Staff account activated!", description: "You can now sign in with your work email and password." });
+      form.setValue("email", staffEmail.trim());
+      form.setValue("password", staffPassword);
+      setActivateOpen(false);
+      setStaffPassword("");
+    } catch {
+      toast({ title: "Activation failed", description: "Unable to reach the server.", variant: "destructive" });
+    } finally {
+      setActivating(false);
+    }
+  };
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -143,13 +179,75 @@ export default function LoginPage() {
               Forgot password?
             </a>
             <p className="text-sm text-muted-foreground">
-              Don't have an account?{" "}
+              NISIT Employee?{" "}
+              <button
+                type="button"
+                onClick={() => setActivateOpen(true)}
+                className="text-primary font-medium hover:underline"
+                data-testid="button-activate-staff-account"
+              >
+                Activate staff account
+              </button>
+            </p>
+            <p className="text-sm text-muted-foreground">
+              Applying for a job?{" "}
               <a href="/applicant-register" className="text-primary font-medium hover:underline">
                 Register as applicant
               </a>
             </p>
           </CardFooter>
         </Card>
+
+        <Dialog open={activateOpen} onOpenChange={setActivateOpen}>
+          <DialogContent className="sm:max-w-md">
+            <form onSubmit={handleStaffActivate}>
+              <DialogHeader>
+                <DialogTitle>Activate Staff Portal Account</DialogTitle>
+                <DialogDescription>
+                  Enter your official NISIT work email and employee number to create your login password.
+                </DialogDescription>
+              </DialogHeader>
+              <div className="space-y-3 py-4">
+                <div>
+                  <label className="text-sm font-medium block mb-1">Employee Number *</label>
+                  <Input
+                    value={staffEmpNumber}
+                    onChange={(e) => setStaffEmpNumber(e.target.value)}
+                    placeholder="e.g. NISIT-EMP-10001"
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="text-sm font-medium block mb-1">Work Email *</label>
+                  <Input
+                    type="email"
+                    value={staffEmail}
+                    onChange={(e) => setStaffEmail(e.target.value)}
+                    placeholder="you@nisit.gov.pg"
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="text-sm font-medium block mb-1">Create Password (min 8 chars) *</label>
+                  <Input
+                    type="password"
+                    value={staffPassword}
+                    onChange={(e) => setStaffPassword(e.target.value)}
+                    placeholder="Minimum 8 characters"
+                    minLength={8}
+                    required
+                  />
+                </div>
+              </div>
+              <DialogFooter>
+                <Button type="button" variant="outline" onClick={() => setActivateOpen(false)}>Cancel</Button>
+                <Button type="submit" disabled={activating}>
+                  {activating ? "Activating..." : "Activate Account"}
+                </Button>
+              </DialogFooter>
+            </form>
+          </DialogContent>
+        </Dialog>
 
         <p className="text-center text-xs text-muted-foreground">
           Papua New Guinea National Information Systems and IT Dept.

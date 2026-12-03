@@ -14,7 +14,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Separator } from "@/components/ui/separator";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/contexts/use-auth";
-import { Users, Search, UserPlus, AlertTriangle, Shield, Key, User, Check, X, ClipboardList, RefreshCw } from "lucide-react";
+import { Users, Search, UserPlus, AlertTriangle, Shield, Key, User, Check, X, ClipboardList, RefreshCw, Plus, Trash2, Lock, Unlock, LogOut, ShieldCheck } from "lucide-react";
 import type { UserWithRole, Role } from "@workspace/api-client-react";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { getToken } from "@/lib/api-config";
@@ -23,21 +23,28 @@ import type { DataTableColumn, DataTableBulkAction } from "@/components/ui/data-
 
 const ROLE_LABELS: Record<string, string> = {
   admin: "System Admin",
+  hr_manager: "HR Manager",
   hr_officer: "HR Officer",
   hiring_manager: "Hiring Manager",
   executive: "Executive",
+  employee: "Employee (Staff)",
   applicant: "Applicant",
 };
 
 const RESOURCES = [
+  { key: "employees", label: "Employees & Records" },
+  { key: "leave", label: "Leave Management" },
+  { key: "attendance", label: "Attendance & Kiosk" },
+  { key: "payroll", label: "Payroll & Benefits" },
+  { key: "org_chart", label: "Org Chart & Divisions" },
   { key: "jobs", label: "Job Postings" },
   { key: "applications", label: "Applications & Workflow" },
   { key: "candidates", label: "Candidates" },
-  { key: "employees", label: "Employees" },
   { key: "contracts", label: "Contracts" },
   { key: "documents", label: "Official Documents & HR Letters" },
+  { key: "reports", label: "Reports & Exports" },
   { key: "dashboard", label: "Dashboard / Analytics" },
-  { key: "users", label: "User Management" },
+  { key: "users", label: "User & Role Management" },
 ] as const;
 
 const ACTIONS = [
@@ -62,7 +69,19 @@ function hasPermission(permissions: PermMap | null, resource: string, action: st
   return false;
 }
 
-type UserRow = UserWithRole & { agencyName?: string | null };
+type UserRow = UserWithRole & {
+  agencyName?: string | null;
+  employeeId?: number | null;
+  lastLoginAt?: string | null;
+  failedLoginAttempts?: number;
+  lockedUntil?: string | null;
+};
+
+type RoleWithStats = Role & {
+  permissions?: PermMap | null;
+  userCount?: number;
+  isSystemRole?: boolean;
+};
 
 type FullUser = UserRow & {
   permissions: PermMap | null;
@@ -360,6 +379,8 @@ function UserDetailSheet({
   const [newPassword, setNewPassword] = useState("");
   const [savingProfile, setSavingProfile] = useState(false);
   const [savingPassword, setSavingPassword] = useState(false);
+  const [unlocking, setUnlocking] = useState(false);
+  const [revokingSessions, setRevokingSessions] = useState(false);
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
@@ -442,6 +463,36 @@ function UserDetailSheet({
       toast({ title: "Failed to reset password", description: (err as Error).message, variant: "destructive" });
     } finally {
       setSavingPassword(false);
+    }
+  };
+
+  const handleUnlockAccount = async () => {
+    if (!userId) return;
+    setUnlocking(true);
+    try {
+      await apiFetch(`/users/${userId}/unlock`, { method: "POST" });
+      toast({ title: "Account unlocked", description: "Failed login attempts cleared and account lockout removed." });
+      onSaved();
+      fetchUser(userId);
+    } catch (err: unknown) {
+      toast({ title: "Failed to unlock account", description: (err as Error).message, variant: "destructive" });
+    } finally {
+      setUnlocking(false);
+    }
+  };
+
+  const handleRevokeSessions = async () => {
+    if (!userId) return;
+    setRevokingSessions(true);
+    try {
+      await apiFetch(`/users/${userId}/revoke-sessions`, { method: "POST" });
+      toast({ title: "Sessions revoked", description: "All active sessions for this user have been signed out." });
+      onSaved();
+      fetchUser(userId);
+    } catch (err: unknown) {
+      toast({ title: "Failed to revoke sessions", description: (err as Error).message, variant: "destructive" });
+    } finally {
+      setRevokingSessions(false);
     }
   };
 
@@ -608,7 +659,60 @@ function UserDetailSheet({
                 </Dialog>
               </TabsContent>
 
-              <TabsContent value="security" className="space-y-4 pb-6">
+              <TabsContent value="security" className="space-y-5 pb-6">
+                <div className="rounded-lg border p-4 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <h3 className="text-sm font-semibold">Account Lockout & Login Health</h3>
+                      <p className="text-xs text-muted-foreground">
+                        Failed attempts: <strong>{user.failedLoginAttempts ?? 0}</strong>
+                        {" · "}
+                        Last login: <strong>{user.lastLoginAt ? new Date(user.lastLoginAt).toLocaleString() : "Never"}</strong>
+                      </p>
+                    </div>
+                    {user.lockedUntil && new Date(user.lockedUntil) > new Date() ? (
+                      <Badge variant="destructive" className="text-xs">
+                        <Lock className="h-3 w-3 mr-1" />Locked
+                      </Badge>
+                    ) : (
+                      <Badge variant="outline" className="text-xs text-emerald-700 border-emerald-200 bg-emerald-50">
+                        Normal
+                      </Badge>
+                    )}
+                  </div>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={handleUnlockAccount}
+                    disabled={unlocking}
+                    className="w-full"
+                  >
+                    <Unlock className="h-3.5 w-3.5 mr-1.5" />
+                    {unlocking ? "Unlocking…" : "Unlock Account & Clear Failed Attempts"}
+                  </Button>
+                </div>
+
+                <div className="rounded-lg border p-4 space-y-3">
+                  <div>
+                    <h3 className="text-sm font-semibold">Session Control</h3>
+                    <p className="text-xs text-muted-foreground">
+                      Immediately invalidate all active JWT tokens for this user across all browsers and devices.
+                    </p>
+                  </div>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={handleRevokeSessions}
+                    disabled={revokingSessions}
+                    className="w-full text-amber-700 border-amber-200 hover:bg-amber-50"
+                  >
+                    <LogOut className="h-3.5 w-3.5 mr-1.5" />
+                    {revokingSessions ? "Revoking…" : "Force Sign-Out All Active Sessions"}
+                  </Button>
+                </div>
+
+                <Separator />
+
                 <div>
                   <h3 className="text-sm font-semibold mb-1">Reset Password</h3>
                   <p className="text-sm text-muted-foreground mb-4">
@@ -680,7 +784,18 @@ function CreateUserDialog({
   const [password, setPassword] = useState("");
   const [roleId, setRoleId] = useState("");
   const [agencyId, setAgencyId] = useState("");
+  const [employeeId, setEmployeeId] = useState("");
+  const [employees, setEmployees] = useState<Array<{ id: number; name: string; email?: string | null; employeeNumber?: string | null }>>([]);
   const [creating, setCreating] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    apiFetch("/employees")
+      .then((list) => {
+        if (Array.isArray(list)) setEmployees(list);
+      })
+      .catch(() => {});
+  }, [open]);
 
   const handleCreate = async () => {
     if (!name.trim() || !email.trim() || !password.trim() || !roleId) {
@@ -691,9 +806,16 @@ function CreateUserDialog({
     try {
       await apiFetch("/users", {
         method: "POST",
-        body: JSON.stringify({ name: name.trim(), email: email.trim(), password, roleId: parseInt(roleId), agencyId: agencyId ? parseInt(agencyId) : null }),
+        body: JSON.stringify({
+          name: name.trim(),
+          email: email.trim(),
+          password,
+          roleId: parseInt(roleId),
+          agencyId: agencyId ? parseInt(agencyId) : null,
+          employeeId: employeeId ? parseInt(employeeId) : null,
+        }),
       });
-      toast({ title: "User created", description: `${name} has been added.` });
+      toast({ title: "User created", description: `${name} can now log in with ${email.trim()}.` });
       onClose();
     } catch (err: unknown) {
       toast({ title: "Failed to create user", description: (err as Error).message, variant: "destructive" });
@@ -709,6 +831,38 @@ function CreateUserDialog({
           <DialogTitle>Create User Account</DialogTitle>
         </DialogHeader>
         <div className="space-y-3">
+          <div className="space-y-1">
+            <label className="text-sm font-medium">Link to Employee (optional)</label>
+            <Select
+              value={employeeId || "none"}
+              onValueChange={(value) => {
+                if (value === "none") {
+                  setEmployeeId("");
+                  return;
+                }
+                setEmployeeId(value);
+                const emp = employees.find((e) => String(e.id) === value);
+                if (emp) {
+                  if (emp.name) setName(emp.name);
+                  if (emp.email) setEmail(emp.email);
+                  if (!roleId) {
+                    const empRole = roles.find((r) => r.name === "employee");
+                    if (empRole) setRoleId(String(empRole.id));
+                  }
+                }
+              }}
+            >
+              <SelectTrigger><SelectValue placeholder="Select an employee to pre-fill & link" /></SelectTrigger>
+              <SelectContent className="max-h-60">
+                <SelectItem value="none">No employee link</SelectItem>
+                {employees.map((e) => (
+                  <SelectItem key={e.id} value={String(e.id)}>
+                    {e.name} {e.employeeNumber ? `(${e.employeeNumber})` : ""}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
           <div className="space-y-1">
             <label className="text-sm font-medium">Full Name</label>
             <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Full name" data-testid="input-create-user-name" />
@@ -767,9 +921,19 @@ function CreateUserDialog({
 const ACTION_TYPE_LABELS: Record<string, string> = {
   user_create: "User Created",
   role_change: "Role Changed",
+  role_create: "Role Created",
+  role_delete: "Role Deleted",
+  permissions_change: "Permissions Updated",
   status_change: "Status Changed",
   email_change: "Email Changed",
   password_reset: "Password Reset",
+  account_unlocked: "Account Unlocked",
+  session_revoked: "Sessions Revoked",
+  employee_self_update: "Employee Self-Edit",
+  employee_unauthorized_access: "Blocked Cross-Employee Access",
+  employee_attendance_punch: "Attendance Punch",
+  employee_leave_request: "Leave Request",
+  employee_document_action: "Document / HR Letter",
   domain_violation: "Domain Violation",
   application_document_delete: "Application Doc Deleted",
   contract_document_clear: "Contract Doc Removed",
@@ -780,10 +944,38 @@ function formatDetails(entry: AuditLogEntry): string {
   switch (entry.actionType) {
     case "role_change":
       return `${d.oldRole ?? "—"} → ${d.newRole ?? "—"}`;
+    case "role_create":
+      return `Created role "${d.roleName ?? "—"}"`;
+    case "role_delete":
+      return `Deleted role "${d.roleName ?? "—"}"`;
+    case "permissions_change":
+      return `Updated permissions for role "${d.roleName ?? "—"}"`;
     case "status_change":
       return `${d.oldStatus ?? "—"} → ${d.newStatus ?? "—"}`;
     case "email_change":
       return `${d.oldEmail ?? "—"} → ${d.newEmail ?? "—"}`;
+    case "account_unlocked":
+      return "Admin unlocked account & cleared failed attempts";
+    case "session_revoked":
+      return "Admin forced sign-out of all active sessions";
+    case "employee_self_update": {
+      const fields = Array.isArray(d.changedFields)
+        ? d.changedFields.join(", ")
+        : d.changedFields && typeof d.changedFields === "object"
+          ? Object.keys(d.changedFields as Record<string, unknown>).join(", ")
+          : "profile";
+      return `Updated own fields: ${fields}`;
+    }
+    case "employee_unauthorized_access":
+      return `Blocked ${d.attemptedAction ?? "access"} on employee #${d.targetEmployeeId ?? "—"}`;
+    case "employee_attendance_punch":
+      return `${d.punchType ?? "punch"} (${d.source ?? "portal"}) on ${d.date ?? "—"}${d.location ? ` · ${d.location}` : ""}`;
+    case "employee_leave_request":
+      return `${d.leaveTypeName ?? "Leave"}: ${d.startDate ?? "—"} to ${d.endDate ?? "—"} (${d.days ?? "—"}d)`;
+    case "employee_document_action":
+      return d.subAction === "hr_letter_request"
+        ? `Requested HR letter (${d.letterType ?? "—"})`
+        : `Uploaded document "${d.title ?? "—"}" (${d.category ?? "—"})`;
     case "domain_violation":
       if (d.reason === "non_gov_email_for_staff_role") return `Non-gov email rejected for "${d.attemptedRole}" role`;
       if (d.reason === "gov_email_for_applicant_role") return "Gov email rejected for applicant role";
@@ -805,6 +997,195 @@ function formatDetails(entry: AuditLogEntry): string {
     default:
       return "";
   }
+}
+
+function RolesAndPermissionsPanel({
+  roles,
+  onRolesChanged,
+}: {
+  roles: RoleWithStats[];
+  onRolesChanged: () => void;
+}) {
+  const { toast } = useToast();
+  const [selectedRoleId, setSelectedRoleId] = useState<number | null>(null);
+  const [createOpen, setCreateOpen] = useState(false);
+  const [newRoleName, setNewRoleName] = useState("");
+  const [creating, setCreating] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+
+  useEffect(() => {
+    if (roles.length > 0 && (selectedRoleId == null || !roles.some((r) => r.id === selectedRoleId))) {
+      setSelectedRoleId(roles[0].id);
+    }
+  }, [roles, selectedRoleId]);
+
+  const selectedRole = useMemo(
+    () => roles.find((r) => r.id === selectedRoleId) ?? null,
+    [roles, selectedRoleId]
+  );
+
+  const handleCreateRole = async () => {
+    if (!newRoleName.trim()) {
+      toast({ title: "Role name is required", variant: "destructive" });
+      return;
+    }
+    setCreating(true);
+    try {
+      const created = await apiFetch("/roles", {
+        method: "POST",
+        body: JSON.stringify({ name: newRoleName.trim(), permissions: { dashboard: ["read"] } }),
+      });
+      toast({ title: "Role created", description: `Custom role "${created.name}" is ready for permission assignment.` });
+      setNewRoleName("");
+      setCreateOpen(false);
+      onRolesChanged();
+      if (created?.id) setSelectedRoleId(created.id);
+    } catch (err: unknown) {
+      toast({ title: "Failed to create role", description: (err as Error).message, variant: "destructive" });
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  const handleDeleteRole = async () => {
+    if (!selectedRole) return;
+    if (!window.confirm(`Delete custom role "${selectedRole.name}"? This cannot be undone.`)) return;
+    setDeleting(true);
+    try {
+      await apiFetch(`/roles/${selectedRole.id}`, { method: "DELETE" });
+      toast({ title: "Role deleted", description: `Custom role "${selectedRole.name}" removed.` });
+      setSelectedRoleId(null);
+      onRolesChanged();
+    } catch (err: unknown) {
+      toast({ title: "Cannot delete role", description: (err as Error).message, variant: "destructive" });
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  return (
+    <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+      <div className="lg:col-span-4 space-y-3">
+        <div className="flex items-center justify-between">
+          <div>
+            <h2 className="text-sm font-semibold">System & Custom Roles</h2>
+            <p className="text-xs text-muted-foreground">{roles.length} configured roles</p>
+          </div>
+          <Button size="sm" onClick={() => setCreateOpen(true)} data-testid="button-create-role">
+            <Plus className="h-3.5 w-3.5 mr-1" /> New Role
+          </Button>
+        </div>
+
+        <div className="rounded-lg border divide-y overflow-hidden bg-card">
+          {roles.map((r) => {
+            const active = r.id === selectedRoleId;
+            return (
+              <button
+                key={r.id}
+                type="button"
+                onClick={() => setSelectedRoleId(r.id)}
+                className={`w-full text-left px-3.5 py-3 flex items-center justify-between gap-2 transition-colors ${
+                  active ? "bg-primary/10 border-l-2 border-l-primary" : "hover:bg-muted/40"
+                }`}
+              >
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span className="font-medium text-sm truncate">
+                      {ROLE_LABELS[r.name] ?? r.name}
+                    </span>
+                    <Badge variant={r.isSystemRole ? "secondary" : "outline"} className="text-[10px] px-1.5 py-0">
+                      {r.isSystemRole ? "System" : "Custom"}
+                    </Badge>
+                  </div>
+                  <p className="text-xs text-muted-foreground font-mono truncate">{r.name}</p>
+                </div>
+                <Badge variant="outline" className="text-xs shrink-0">
+                  {r.userCount ?? 0} user{(r.userCount ?? 0) === 1 ? "" : "s"}
+                </Badge>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      <div className="lg:col-span-8">
+        {selectedRole ? (
+          <div className="rounded-lg border bg-card p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b">
+              <div>
+                <div className="flex items-center gap-2">
+                  <ShieldCheck className="h-5 w-5 text-primary" />
+                  <h2 className="text-base font-semibold">
+                    {ROLE_LABELS[selectedRole.name] ?? selectedRole.name}
+                  </h2>
+                  <Badge variant={selectedRole.isSystemRole ? "secondary" : "outline"} className="text-xs">
+                    {selectedRole.isSystemRole ? "System Role" : "Custom Role"}
+                  </Badge>
+                </div>
+                <p className="text-xs text-muted-foreground mt-0.5">
+                  Slug: <code className="font-mono">{selectedRole.name}</code> · Assigned to{" "}
+                  <strong>{selectedRole.userCount ?? 0}</strong> account{(selectedRole.userCount ?? 0) === 1 ? "" : "s"}
+                </p>
+              </div>
+              {!selectedRole.isSystemRole && (
+                <Button
+                  size="sm"
+                  variant="destructive"
+                  disabled={deleting || (selectedRole.userCount ?? 0) > 0}
+                  onClick={handleDeleteRole}
+                  title={(selectedRole.userCount ?? 0) > 0 ? "Reassign all users before deleting this role" : "Delete custom role"}
+                >
+                  <Trash2 className="h-3.5 w-3.5 mr-1.5" />
+                  {deleting ? "Deleting…" : "Delete Role"}
+                </Button>
+              )}
+            </div>
+
+            <EditablePermissionsMatrix
+              permissions={(selectedRole.permissions ?? null) as PermMap | null}
+              roleId={selectedRole.id}
+              roleName={selectedRole.name}
+              onSaved={onRolesChanged}
+            />
+          </div>
+        ) : (
+          <div className="rounded-lg border p-12 text-center text-sm text-muted-foreground">
+            Select a role on the left to inspect and edit its permissions.
+          </div>
+        )}
+      </div>
+
+      <Dialog open={createOpen} onOpenChange={(v) => !v && !creating && setCreateOpen(false)}>
+        <DialogContent className="max-w-sm">
+          <DialogHeader>
+            <DialogTitle>Create Custom Role</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-3">
+            <div className="space-y-1">
+              <label className="text-sm font-medium">Role Name</label>
+              <Input
+                value={newRoleName}
+                onChange={(e) => setNewRoleName(e.target.value)}
+                placeholder="e.g. Payroll Officer or Division Director"
+                data-testid="input-create-role-name"
+              />
+              <p className="text-xs text-muted-foreground">
+                Normalized automatically to a safe lowercase slug (e.g. <code>payroll_officer</code>).
+              </p>
+            </div>
+            <div className="flex gap-2 pt-2">
+              <Button variant="outline" onClick={() => setCreateOpen(false)} disabled={creating} className="flex-1">
+                Cancel
+              </Button>
+              <Button onClick={handleCreateRole} disabled={creating || !newRoleName.trim()} className="flex-1">
+                {creating ? "Creating…" : "Create Role"}
+              </Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
 }
 
 function AuditLogPanel() {
@@ -958,7 +1339,11 @@ function AuditLogPanel() {
                     </td>
                     <td className="px-3 py-2.5 whitespace-nowrap">
                       <Badge
-                        variant={entry.actionType === "domain_violation" ? "destructive" : "outline"}
+                        variant={
+                          entry.actionType === "domain_violation" || entry.actionType === "employee_unauthorized_access"
+                            ? "destructive"
+                            : "outline"
+                        }
                         className="text-xs"
                       >
                         {ACTION_TYPE_LABELS[entry.actionType] ?? entry.actionType}
@@ -1006,9 +1391,23 @@ export default function UsersPage() {
   const { user: me } = useAuth();
   const { data: rawUsers = [], isLoading: loadingUsers, refetch } = useGetUsers();
   const users = rawUsers as UserRow[];
-  const { data: roles = [], isLoading: loadingRoles } = useGetRoles();
+  const { data: rawRoles = [], isLoading: loadingRoles, refetch: refetchRoles } = useGetRoles();
+  const roles = rawRoles as RoleWithStats[];
   const { data: agenciesRaw = [] } = useGetAgencies();
   const agencies = agenciesRaw as { id: number; name: string }[];
+
+  const userStats = useMemo(() => {
+    const now = Date.now();
+    let active = 0;
+    let inactive = 0;
+    let locked = 0;
+    for (const u of users) {
+      if (u.status === "active") active++;
+      else inactive++;
+      if (u.lockedUntil && new Date(u.lockedUntil).getTime() > now) locked++;
+    }
+    return { total: users.length, active, inactive, locked };
+  }, [users]);
 
   const filtered = useMemo(() => {
     const q = search.toLowerCase();
@@ -1148,10 +1547,32 @@ export default function UsersPage() {
       sortable: true,
       sortValue: (u) => u.status ?? "",
       exportValue: (u) => u.status ?? "—",
+      render: (u) => {
+        const isLocked = Boolean(u.lockedUntil && new Date(u.lockedUntil) > new Date());
+        return (
+          <div className="flex items-center gap-1.5">
+            <Badge variant={u.status === "active" ? "default" : "destructive"} className="text-xs">
+              {u.status}
+            </Badge>
+            {isLocked && (
+              <Badge variant="destructive" className="text-[10px]">
+                <Lock className="h-2.5 w-2.5 mr-0.5" />Locked
+              </Badge>
+            )}
+          </div>
+        );
+      },
+    },
+    {
+      key: "lastLogin",
+      label: "Last Login",
+      sortable: true,
+      sortValue: (u) => u.lastLoginAt ?? "",
+      exportValue: (u) => u.lastLoginAt ? new Date(u.lastLoginAt).toLocaleString() : "Never",
       render: (u) => (
-        <Badge variant={u.status === "active" ? "default" : "destructive"} className="text-xs">
-          {u.status}
-        </Badge>
+        <span className="text-xs text-muted-foreground">
+          {u.lastLoginAt ? new Date(u.lastLoginAt).toLocaleDateString() : "Never"}
+        </span>
       ),
     },
     {
@@ -1192,7 +1613,10 @@ export default function UsersPage() {
         <Tabs value={pageTab} onValueChange={setPageTab}>
           <TabsList>
             <TabsTrigger value="users">
-              <Users className="h-3.5 w-3.5 mr-1.5" />Users
+              <Users className="h-3.5 w-3.5 mr-1.5" />Users ({users.length})
+            </TabsTrigger>
+            <TabsTrigger value="roles">
+              <Shield className="h-3.5 w-3.5 mr-1.5" />Roles & Permissions ({roles.length})
             </TabsTrigger>
             <TabsTrigger value="audit-log">
               <ClipboardList className="h-3.5 w-3.5 mr-1.5" />Audit Log
@@ -1201,6 +1625,27 @@ export default function UsersPage() {
 
           {/* ── USERS TAB ──────────────────────────────── */}
           <TabsContent value="users" className="space-y-4 mt-4">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div className="rounded-lg border bg-card p-3">
+                <p className="text-xs text-muted-foreground">Total Accounts</p>
+                <p className="text-2xl font-bold mt-0.5">{userStats.total}</p>
+              </div>
+              <div className="rounded-lg border bg-card p-3">
+                <p className="text-xs text-muted-foreground">Active</p>
+                <p className="text-2xl font-bold text-emerald-600 mt-0.5">{userStats.active}</p>
+              </div>
+              <div className="rounded-lg border bg-card p-3">
+                <p className="text-xs text-muted-foreground">Inactive</p>
+                <p className="text-2xl font-bold text-muted-foreground mt-0.5">{userStats.inactive}</p>
+              </div>
+              <div className="rounded-lg border bg-card p-3">
+                <p className="text-xs text-muted-foreground">Locked Out</p>
+                <p className={`text-2xl font-bold mt-0.5 ${userStats.locked > 0 ? "text-destructive" : "text-muted-foreground"}`}>
+                  {userStats.locked}
+                </p>
+              </div>
+            </div>
+
             <div className="flex flex-wrap gap-3 items-center">
               <div className="relative flex-1 min-w-[200px] max-w-sm">
                 <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
@@ -1218,8 +1663,10 @@ export default function UsersPage() {
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="all">All Roles</SelectItem>
-                  {Object.entries(ROLE_LABELS).map(([value, label]) => (
-                    <SelectItem key={value} value={value}>{label}</SelectItem>
+                  {roles.map((r) => (
+                    <SelectItem key={r.id} value={r.name}>
+                      {ROLE_LABELS[r.name] ?? r.name}
+                    </SelectItem>
                   ))}
                 </SelectContent>
               </Select>
@@ -1252,6 +1699,17 @@ export default function UsersPage() {
                 } as React.HTMLAttributes<HTMLTableRowElement>)}
               />
             )}
+          </TabsContent>
+
+          {/* ── ROLES & PERMISSIONS TAB ────────────────── */}
+          <TabsContent value="roles" className="mt-4">
+            <RolesAndPermissionsPanel
+              roles={roles}
+              onRolesChanged={() => {
+                refetchRoles();
+                refetch();
+              }}
+            />
           </TabsContent>
 
           {/* ── AUDIT LOG TAB ───────────────────────────── */}

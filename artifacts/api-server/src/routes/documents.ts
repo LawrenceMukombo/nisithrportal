@@ -5,6 +5,7 @@ import { authMiddleware, requireRole } from "../middlewares/auth";
 import { getGrantedScopes } from "../middlewares/authorization";
 import { getTenantAgencyId } from "../middlewares/tenant";
 import { canManageEmployee, currentEmployeeId, hasHrAccess } from "../lib/employee-access";
+import { writeAuditLog } from "../lib/audit";
 
 const router: IRouter = Router();
 
@@ -199,6 +200,13 @@ router.post("/hr-letters/request", authMiddleware, async (req, res): Promise<voi
 
     const isHrOrAdmin = hasHrAccess(req) || req.user?.roleName === "admin" || req.user?.roleName === "hr_officer";
     if (!isHrOrAdmin && targetEmployeeId !== ownEmployeeId) {
+      await writeAuditLog({
+        performedById: req.user?.userId ?? null,
+        performedByEmail: req.user?.email ?? null,
+        actionType: "employee_unauthorized_access",
+        details: { attemptedAction: "hr_letter_request", targetEmployeeId },
+        outcome: "rejected",
+      });
       res.status(403).json({ error: "Forbidden: cannot request a letter for this employee" });
       return;
     }
@@ -219,6 +227,20 @@ router.post("/hr-letters/request", authMiddleware, async (req, res): Promise<voi
         signatoryTitle: defaultSignatoryTitle,
       })
       .returning();
+
+    await writeAuditLog({
+      performedById: req.user?.userId ?? null,
+      performedByEmail: req.user?.email ?? null,
+      actionType: "employee_document_action",
+      details: {
+        subAction: "hr_letter_request",
+        letterRequestId: letterReq.id,
+        employeeId: targetEmployeeId,
+        letterType,
+        addressee,
+      },
+      outcome: "success",
+    });
 
     res.status(201).json(letterReq);
   } catch (error: any) {
@@ -367,6 +389,13 @@ router.post("/documents", authMiddleware, async (req, res): Promise<void> => {
     const targetEmployeeId = employeeId ? parseInt(employeeId) : await getCurrentEmployeeId(req.user!.userId);
 
     if (!targetEmployeeId || !await canAccessEmployeeDocuments(req, targetEmployeeId, "create")) {
+      await writeAuditLog({
+        performedById: req.user?.userId ?? null,
+        performedByEmail: req.user?.email ?? null,
+        actionType: "employee_unauthorized_access",
+        details: { attemptedAction: "document_upload", targetEmployeeId },
+        outcome: "rejected",
+      });
       res.status(403).json({ error: "Forbidden: requires documents.create for this employee" });
       return;
     }
@@ -391,6 +420,20 @@ router.post("/documents", authMiddleware, async (req, res): Promise<void> => {
       })
       .returning();
     await db.insert(employeeDocumentVersionsTable).values({ documentId: doc.id, version: 1, fileUrl: doc.fileUrl, fileSize: doc.fileSize, mimeType: doc.mimeType, uploadedByUserId: req.user?.userId ?? null });
+
+    await writeAuditLog({
+      performedById: req.user?.userId ?? null,
+      performedByEmail: req.user?.email ?? null,
+      actionType: "employee_document_action",
+      details: {
+        subAction: "document_upload",
+        documentId: doc.id,
+        employeeId: targetEmployeeId,
+        category: category || "identification",
+        title,
+      },
+      outcome: "success",
+    });
 
     res.status(201).json(doc);
   } catch (error) {

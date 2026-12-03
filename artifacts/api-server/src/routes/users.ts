@@ -1,7 +1,7 @@
 import { Router, type IRouter } from "express";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import bcrypt from "bcryptjs";
-import { db, usersTable, rolesTable, agenciesTable } from "@workspace/db";
+import { db, usersTable, rolesTable, agenciesTable, employeesTable } from "@workspace/db";
 import { z } from "zod";
 import { authMiddleware, requireRole, parseIntParam } from "../middlewares/auth";
 import { getTenantAgencyId } from "../middlewares/tenant";
@@ -17,6 +17,7 @@ const CreateUserBody = z.object({
   password: z.string().min(8),
   roleId: z.number().int().positive(),
   agencyId: z.number().int().positive().nullable().optional(),
+  employeeId: z.number().int().positive().nullable().optional(),
   status: z.enum(["active", "inactive"]).optional(),
 });
 
@@ -46,7 +47,11 @@ router.post("/users", authMiddleware, requireRole("admin"), async (req, res): Pr
   const roleName = roles[0]?.name ?? null;
   if (!roleName) { res.status(400).json({ error: "Selected role does not exist" }); return; }
 
-  const existing = await db.select({ id: usersTable.id }).from(usersTable).where(eq(usersTable.email, body.data.email));
+  const normalizedEmail = body.data.email.trim().toLowerCase();
+  const existing = await db
+    .select({ id: usersTable.id })
+    .from(usersTable)
+    .where(sql`LOWER(TRIM(${usersTable.email})) = ${normalizedEmail}`);
   if (existing.length > 0) {
     res.status(409).json({ error: "Email already in use" });
     return;
@@ -55,11 +60,12 @@ router.post("/users", authMiddleware, requireRole("admin"), async (req, res): Pr
   const passwordHash = await bcrypt.hash(body.data.password, 10);
 
   const [user] = await db.insert(usersTable).values({
-    name: body.data.name,
-    email: body.data.email,
+    name: body.data.name.trim(),
+    email: normalizedEmail,
     passwordHash,
     roleId: body.data.roleId,
     agencyId: body.data.agencyId ?? agencyId ?? undefined,
+    employeeId: body.data.employeeId ?? null,
     status: body.data.status ?? "active",
   }).returning({
     id: usersTable.id,
@@ -67,6 +73,7 @@ router.post("/users", authMiddleware, requireRole("admin"), async (req, res): Pr
     email: usersTable.email,
     roleId: usersTable.roleId,
     agencyId: usersTable.agencyId,
+    employeeId: usersTable.employeeId,
     status: usersTable.status,
     createdAt: usersTable.createdAt,
   });
@@ -78,11 +85,175 @@ router.post("/users", authMiddleware, requireRole("admin"), async (req, res): Pr
     targetEmail: user.email,
     actionType: "user_create",
     outcome: "success",
-    details: { roleName, agencyId: user.agencyId },
+    details: { roleName, agencyId: user.agencyId, employeeId: user.employeeId },
     agencyId: agencyId ?? null,
   });
 
   res.status(201).json({ ...user, roleName });
+});
+
+// GET /api/employees/:id/account - Check if an employee has a linked portal login account
+router.get("/employees/:id/account", authMiddleware, requireRole("admin", "hr_officer"), async (req, res): Promise<void> => {
+  const empId = parseIntParam(req.params.id);
+  if (empId == null || Number.isNaN(empId)) {
+    res.status(400).json({ error: "Invalid employee id" });
+    return;
+  }
+
+  const [emp] = await db.select().from(employeesTable).where(eq(employeesTable.id, empId)).limit(1);
+  if (!emp) {
+    res.status(404).json({ error: "Employee not found" });
+    return;
+  }
+
+  let [linkedUser] = await db
+    .select({
+      id: usersTable.id,
+      name: usersTable.name,
+      email: usersTable.email,
+      roleId: usersTable.roleId,
+      status: usersTable.status,
+      lastLoginAt: usersTable.lastLoginAt,
+      createdAt: usersTable.createdAt,
+    })
+    .from(usersTable)
+    .where(eq(usersTable.employeeId, empId))
+    .limit(1);
+
+  if (!linkedUser && emp.email) {
+    [linkedUser] = await db
+      .select({
+        id: usersTable.id,
+        name: usersTable.name,
+        email: usersTable.email,
+        roleId: usersTable.roleId,
+        status: usersTable.status,
+        lastLoginAt: usersTable.lastLoginAt,
+        createdAt: usersTable.createdAt,
+      })
+      .from(usersTable)
+      .where(sql`LOWER(TRIM(${usersTable.email})) = ${emp.email.trim().toLowerCase()}`)
+      .limit(1);
+  }
+
+  if (!linkedUser) {
+    res.json({ hasAccount: false, account: null });
+    return;
+  }
+
+  let roleName: string | null = null;
+  if (linkedUser.roleId != null) {
+    const [role] = await db.select({ name: rolesTable.name }).from(rolesTable).where(eq(rolesTable.id, linkedUser.roleId)).limit(1);
+    roleName = role?.name ?? null;
+  }
+
+  res.json({ hasAccount: true, account: { ...linkedUser, roleName } });
+});
+
+// POST /api/employees/:id/create-account - Provision a portal login account linked to an employee
+router.post("/employees/:id/create-account", authMiddleware, requireRole("admin", "hr_officer"), async (req, res): Promise<void> => {
+  const empId = parseIntParam(req.params.id);
+  if (empId == null || Number.isNaN(empId)) {
+    res.status(400).json({ error: "Invalid employee id" });
+    return;
+  }
+
+  const schema = z.object({
+    email: z.string().email("Enter a valid email address"),
+    password: z.string().min(8, "Password must be at least 8 characters"),
+    roleName: z.enum(["employee", "hr_officer", "hiring_manager", "executive", "admin"]).optional().default("employee"),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message || "Invalid account details" });
+    return;
+  }
+
+  // Only System Admins can provision admin accounts
+  if (parsed.data.roleName === "admin" && req.user?.roleName !== "admin") {
+    res.status(403).json({ error: "Only System Administrators can create Admin accounts." });
+    return;
+  }
+
+  const [emp] = await db.select().from(employeesTable).where(eq(employeesTable.id, empId)).limit(1);
+  if (!emp) {
+    res.status(404).json({ error: "Employee not found" });
+    return;
+  }
+
+  const normalizedEmail = parsed.data.email.trim().toLowerCase();
+  const [existingEmail] = await db
+    .select({ id: usersTable.id })
+    .from(usersTable)
+    .where(sql`LOWER(TRIM(${usersTable.email})) = ${normalizedEmail}`)
+    .limit(1);
+  if (existingEmail) {
+    res.status(409).json({ error: "A user account with this email already exists." });
+    return;
+  }
+
+  const [existingLinked] = await db
+    .select({ id: usersTable.id })
+    .from(usersTable)
+    .where(eq(usersTable.employeeId, empId))
+    .limit(1);
+  if (existingLinked) {
+    res.status(409).json({ error: "This employee already has a linked portal account." });
+    return;
+  }
+
+  let [role] = await db.select().from(rolesTable).where(eq(rolesTable.name, parsed.data.roleName)).limit(1);
+  if (!role && parsed.data.roleName === "employee") {
+    [role] = await db
+      .insert(rolesTable)
+      .values({ name: "employee", permissions: { dashboard: true, documents: ["read", "create"], jobs: ["read"] } })
+      .returning();
+  }
+  if (!role) {
+    res.status(400).json({ error: `Role "${parsed.data.roleName}" is not configured.` });
+    return;
+  }
+
+  const passwordHash = await bcrypt.hash(parsed.data.password, 10);
+  const [created] = await db
+    .insert(usersTable)
+    .values({
+      name: emp.name,
+      email: normalizedEmail,
+      passwordHash,
+      roleId: role.id,
+      agencyId: emp.agencyId ?? getTenantAgencyId(req) ?? 1,
+      employeeId: emp.id,
+      status: "active",
+    })
+    .returning({
+      id: usersTable.id,
+      name: usersTable.name,
+      email: usersTable.email,
+      roleId: usersTable.roleId,
+      agencyId: usersTable.agencyId,
+      employeeId: usersTable.employeeId,
+      status: usersTable.status,
+      createdAt: usersTable.createdAt,
+    });
+
+  // Backfill employee email if missing
+  if (!emp.email) {
+    await db.update(employeesTable).set({ email: normalizedEmail, updatedAt: new Date() }).where(eq(employeesTable.id, emp.id));
+  }
+
+  await writeAuditLog({
+    performedById: req.user?.userId ?? null,
+    performedByEmail: req.user?.email ?? null,
+    targetUserId: created.id,
+    targetEmail: created.email,
+    actionType: "user_create",
+    outcome: "success",
+    details: { roleName: role.name, employeeId: emp.id, provisionedFromEmployee: true },
+    agencyId: created.agencyId ?? null,
+  });
+
+  res.status(201).json({ success: true, account: { ...created, roleName: role.name } });
 });
 
 router.get("/users", authMiddleware, requireRole("admin"), async (_req, res): Promise<void> => {
@@ -94,7 +265,11 @@ router.get("/users", authMiddleware, requireRole("admin"), async (_req, res): Pr
       roleId: usersTable.roleId,
       agencyId: usersTable.agencyId,
       agencyName: agenciesTable.name,
+      employeeId: usersTable.employeeId,
       status: usersTable.status,
+      lastLoginAt: usersTable.lastLoginAt,
+      failedLoginAttempts: usersTable.failedLoginAttempts,
+      lockedUntil: usersTable.lockedUntil,
       createdAt: usersTable.createdAt,
     })
     .from(usersTable)
@@ -151,9 +326,181 @@ router.get("/users/:id", authMiddleware, requireRole("admin", "hr_officer"), asy
   res.json({ ...user, roleName, permissions });
 });
 
+const CORE_SYSTEM_ROLES = new Set(["admin", "hr_officer", "hiring_manager", "executive", "employee", "applicant"]);
+
 router.get("/roles", authMiddleware, requireRole("admin"), async (_req, res): Promise<void> => {
   const roles = await db.select().from(rolesTable).orderBy(rolesTable.name);
-  res.json(roles);
+  const users = await db.select({ roleId: usersTable.roleId }).from(usersTable);
+  const countMap: Record<number, number> = {};
+  for (const u of users) {
+    if (u.roleId != null) countMap[u.roleId] = (countMap[u.roleId] || 0) + 1;
+  }
+  res.json(
+    roles.map((r) => ({
+      ...r,
+      userCount: countMap[r.id] || 0,
+      isSystemRole: CORE_SYSTEM_ROLES.has(r.name),
+    }))
+  );
+});
+
+const CreateRoleBody = z.object({
+  name: z.string().min(2).max(50),
+  permissions: z.record(z.string(), z.union([z.boolean(), z.array(z.string())])).optional().default({}),
+});
+
+router.post("/roles", authMiddleware, requireRole("admin"), async (req, res): Promise<void> => {
+  const agencyId = getTenantAgencyId(req);
+  const parsed = CreateRoleBody.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message || "Invalid role payload" });
+    return;
+  }
+
+  const normalizedName = parsed.data.name
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "");
+
+  if (normalizedName.length < 2) {
+    res.status(400).json({ error: "Role name must contain at least 2 letters or numbers." });
+    return;
+  }
+
+  const [existing] = await db.select().from(rolesTable).where(eq(rolesTable.name, normalizedName)).limit(1);
+  if (existing) {
+    res.status(409).json({ error: `Role "${normalizedName}" already exists.` });
+    return;
+  }
+
+  const [created] = await db
+    .insert(rolesTable)
+    .values({
+      name: normalizedName,
+      permissions: parsed.data.permissions,
+    })
+    .returning();
+
+  await writeAuditLog({
+    performedById: req.user?.userId ?? null,
+    performedByEmail: req.user?.email ?? null,
+    actionType: "role_create",
+    outcome: "success",
+    details: { roleId: created.id, roleName: created.name, permissions: created.permissions },
+    agencyId: agencyId ?? null,
+  });
+
+  res.status(201).json({ ...created, userCount: 0, isSystemRole: false });
+});
+
+router.delete("/roles/:id", authMiddleware, requireRole("admin"), async (req, res): Promise<void> => {
+  const agencyId = getTenantAgencyId(req);
+  const id = parseIntParam(req.params.id);
+  if (id == null || Number.isNaN(id)) {
+    res.status(400).json({ error: "Invalid role id" });
+    return;
+  }
+
+  const [existing] = await db.select().from(rolesTable).where(eq(rolesTable.id, id)).limit(1);
+  if (!existing) {
+    res.status(404).json({ error: "Role not found" });
+    return;
+  }
+
+  if (CORE_SYSTEM_ROLES.has(existing.name)) {
+    res.status(400).json({ error: `Core system role "${existing.name}" cannot be deleted.` });
+    return;
+  }
+
+  const assignedUsers = await db.select({ id: usersTable.id }).from(usersTable).where(eq(usersTable.roleId, id));
+  if (assignedUsers.length > 0) {
+    res.status(400).json({
+      error: `Cannot delete role "${existing.name}" while ${assignedUsers.length} user(s) are assigned to it. Reassign those users first.`,
+    });
+    return;
+  }
+
+  await db.delete(rolesTable).where(eq(rolesTable.id, id));
+
+  await writeAuditLog({
+    performedById: req.user?.userId ?? null,
+    performedByEmail: req.user?.email ?? null,
+    actionType: "role_delete",
+    outcome: "success",
+    details: { roleId: id, roleName: existing.name },
+    agencyId: agencyId ?? null,
+  });
+
+  res.json({ success: true });
+});
+
+// POST /api/users/:id/unlock - Unlock a locked user account
+router.post("/users/:id/unlock", authMiddleware, requireRole("admin"), async (req, res): Promise<void> => {
+  const agencyId = getTenantAgencyId(req);
+  const id = parseIntParam(req.params.id);
+  if (id == null || Number.isNaN(id)) {
+    res.status(400).json({ error: "Invalid user id" });
+    return;
+  }
+
+  const [existing] = await db.select().from(usersTable).where(eq(usersTable.id, id)).limit(1);
+  if (!existing) {
+    res.status(404).json({ error: "User not found" });
+    return;
+  }
+
+  await db
+    .update(usersTable)
+    .set({ failedLoginAttempts: 0, lockedUntil: null, updatedAt: new Date() })
+    .where(eq(usersTable.id, id));
+
+  await writeAuditLog({
+    performedById: req.user?.userId ?? null,
+    performedByEmail: req.user?.email ?? null,
+    targetUserId: id,
+    targetEmail: existing.email,
+    actionType: "account_unlocked",
+    outcome: "success",
+    details: { unlockedByAdmin: true },
+    agencyId: agencyId ?? null,
+  });
+
+  res.json({ success: true, message: "User account unlocked." });
+});
+
+// POST /api/users/:id/revoke-sessions - Force sign-out all active sessions for a user
+router.post("/users/:id/revoke-sessions", authMiddleware, requireRole("admin"), async (req, res): Promise<void> => {
+  const agencyId = getTenantAgencyId(req);
+  const id = parseIntParam(req.params.id);
+  if (id == null || Number.isNaN(id)) {
+    res.status(400).json({ error: "Invalid user id" });
+    return;
+  }
+
+  const [existing] = await db.select().from(usersTable).where(eq(usersTable.id, id)).limit(1);
+  if (!existing) {
+    res.status(404).json({ error: "User not found" });
+    return;
+  }
+
+  await db
+    .update(usersTable)
+    .set({ tokenVersion: (existing.tokenVersion ?? 0) + 1, updatedAt: new Date() })
+    .where(eq(usersTable.id, id));
+
+  await writeAuditLog({
+    performedById: req.user?.userId ?? null,
+    performedByEmail: req.user?.email ?? null,
+    targetUserId: id,
+    targetEmail: existing.email,
+    actionType: "session_revoked",
+    outcome: "success",
+    details: { revokedAllSessions: true },
+    agencyId: agencyId ?? null,
+  });
+
+  res.json({ success: true, message: "All active sessions revoked." });
 });
 
 const UpdateRolePermissionsBody = z.object({

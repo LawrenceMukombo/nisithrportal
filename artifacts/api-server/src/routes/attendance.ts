@@ -201,6 +201,13 @@ router.post("/attendance/clock-in", authMiddleware, async (req, res): Promise<vo
       return;
     }
     if (requestedEmployeeId && requestedEmployeeId !== ownEmployeeId && !await canManageEmployee(req, requestedEmployeeId)) {
+      await writeAuditLog({
+        performedById: req.user?.userId ?? null,
+        performedByEmail: req.user?.email ?? null,
+        actionType: "employee_unauthorized_access",
+        details: { attemptedAction: "attendance_clock_in", targetEmployeeId: requestedEmployeeId },
+        outcome: "rejected",
+      });
       res.status(403).json({ error: "Forbidden: You do not have permission to clock in for this employee." });
       return;
     }
@@ -241,6 +248,22 @@ router.post("/attendance/clock-in", authMiddleware, async (req, res): Promise<vo
       .set({ liveAttendanceStatus: liveStatus, lastClockInAt: now, updatedAt: now })
       .where(eq(employeesTable.id, targetEmployeeId));
 
+    await writeAuditLog({
+      performedById: req.user?.userId ?? null,
+      performedByEmail: req.user?.email ?? null,
+      actionType: "employee_attendance_punch",
+      details: {
+        punchType: "clock_in",
+        source: "portal_clock_in",
+        employeeId: targetEmployeeId,
+        date: todayStr,
+        status: liveStatus,
+        lateMinutes,
+        location: location || "NISIT HQ Port Moresby",
+      },
+      outcome: "success",
+    });
+
     res.status(201).json(record);
   } catch (error: any) {
     logger.error({ err: error }, "Failed to clock in");
@@ -261,6 +284,13 @@ router.post("/attendance/clock-out", authMiddleware, async (req, res): Promise<v
       return;
     }
     if (requestedEmployeeId && requestedEmployeeId !== ownEmployeeId && !await canManageEmployee(req, requestedEmployeeId)) {
+      await writeAuditLog({
+        performedById: req.user?.userId ?? null,
+        performedByEmail: req.user?.email ?? null,
+        actionType: "employee_unauthorized_access",
+        details: { attemptedAction: "attendance_clock_out", targetEmployeeId: requestedEmployeeId },
+        outcome: "rejected",
+      });
       res.status(403).json({ error: "Forbidden: You do not have permission to clock out for this employee." });
       return;
     }
@@ -304,6 +334,21 @@ router.post("/attendance/clock-out", authMiddleware, async (req, res): Promise<v
       .update(employeesTable)
       .set({ liveAttendanceStatus: "out_of_office", lastClockOutAt: now, updatedAt: now })
       .where(eq(employeesTable.id, targetEmployeeId));
+
+    await writeAuditLog({
+      performedById: req.user?.userId ?? null,
+      performedByEmail: req.user?.email ?? null,
+      actionType: "employee_attendance_punch",
+      details: {
+        punchType: "clock_out",
+        source: "portal_clock_out",
+        employeeId: targetEmployeeId,
+        date: todayStr,
+        earlyDepartureMinutes,
+        overtimeMinutes,
+      },
+      outcome: "success",
+    });
 
     res.json(updated);
   } catch (error: any) {
@@ -458,6 +503,21 @@ router.post("/attendance/mobile-punch", authMiddleware, async (req, res): Promis
         })
         .where(eq(employeesTable.id, ownEmployeeId));
 
+      await writeAuditLog({
+        performedById: req.user?.userId ?? null,
+        performedByEmail: req.user?.email ?? null,
+        actionType: "employee_attendance_punch",
+        details: {
+          punchType: "mobile_clock_out",
+          source: "mobile_gps",
+          employeeId: ownEmployeeId,
+          date: todayStr,
+          matchedGeofence: matchedZone ? matchedZone.name : null,
+          overtimeMinutes,
+        },
+        outcome: "success",
+      });
+
       res.json({
         success: true,
         punchType: "out",
@@ -513,6 +573,22 @@ router.post("/attendance/mobile-punch", authMiddleware, async (req, res): Promis
         updatedAt: now,
       })
       .where(eq(employeesTable.id, ownEmployeeId));
+
+    await writeAuditLog({
+      performedById: req.user?.userId ?? null,
+      performedByEmail: req.user?.email ?? null,
+      actionType: "employee_attendance_punch",
+      details: {
+        punchType: "mobile_clock_in",
+        source: "mobile_gps",
+        employeeId: ownEmployeeId,
+        date: todayStr,
+        status: liveStatus,
+        matchedGeofence: matchedZone ? matchedZone.name : null,
+        location: locationName,
+      },
+      outcome: "success",
+    });
 
     res.status(201).json({
       success: true,

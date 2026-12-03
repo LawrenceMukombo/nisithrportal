@@ -4,7 +4,7 @@ import crypto from "crypto";
 import { z } from "zod";
 import rateLimit from "express-rate-limit";
 import { eq, and, gt, or, lt, isNull, sql } from "drizzle-orm";
-import { db, usersTable, agenciesTable, rolesTable, candidatesTable, passwordResetTokensTable } from "@workspace/db";
+import { db, usersTable, agenciesTable, rolesTable, candidatesTable, passwordResetTokensTable, employeesTable } from "@workspace/db";
 import { RegisterBody, LoginBody } from "@workspace/api-zod";
 import { authMiddleware, generateToken, requireRole } from "../middlewares/auth";
 import { isStaffDomain } from "../lib/emailDomain";
@@ -49,6 +49,106 @@ const registerRateLimit = rateLimit({
 
 router.post("/auth/register", (_req, res): void => {
   res.status(404).json({ error: "Not found" });
+});
+
+// POST /api/auth/employee-register - Self-service portal activation for existing NISIT employees
+router.post("/auth/employee-register", registerRateLimit, async (req, res): Promise<void> => {
+  try {
+    const schema = z.object({
+      email: z.string().email("Enter a valid work email address"),
+      employeeNumber: z.string().min(2, "Employee number is required"),
+      password: z.string().min(8, "Password must be at least 8 characters"),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || "Invalid registration details" });
+      return;
+    }
+
+    const normalizedEmail = parsed.data.email.trim().toLowerCase();
+    const normalizedEmpNum = parsed.data.employeeNumber.trim().toLowerCase();
+
+    // Verify caller matches an existing active employee on both employeeNumber and email
+    const [emp] = await db
+      .select()
+      .from(employeesTable)
+      .where(
+        and(
+          sql`LOWER(TRIM(COALESCE(${employeesTable.employeeNumber}, ''))) = ${normalizedEmpNum}`,
+          sql`LOWER(TRIM(COALESCE(${employeesTable.email}, ''))) = ${normalizedEmail}`
+        )
+      )
+      .limit(1);
+
+    if (!emp) {
+      res.status(404).json({
+        error: "No matching employee record found for that Employee Number and Email. Contact HR to verify your staff profile.",
+      });
+      return;
+    }
+
+    if (emp.status && emp.status !== "active") {
+      res.status(403).json({ error: "Your employee record is not active. Please contact HR." });
+      return;
+    }
+
+    const [existingUser] = await db
+      .select({ id: usersTable.id })
+      .from(usersTable)
+      .where(or(sql`LOWER(TRIM(${usersTable.email})) = ${normalizedEmail}`, eq(usersTable.employeeId, emp.id)))
+      .limit(1);
+
+    if (existingUser) {
+      res.status(409).json({ error: "A portal account already exists for this employee. Please sign in or reset your password." });
+      return;
+    }
+
+    let [employeeRole] = await db.select().from(rolesTable).where(eq(rolesTable.name, "employee")).limit(1);
+    if (!employeeRole) {
+      [employeeRole] = await db
+        .insert(rolesTable)
+        .values({ name: "employee", permissions: { dashboard: true, documents: ["read", "create"], jobs: ["read"] } })
+        .returning();
+    }
+
+    const passwordHash = await bcrypt.hash(parsed.data.password, 10);
+    const [user] = await db
+      .insert(usersTable)
+      .values({
+        name: emp.name,
+        email: normalizedEmail,
+        passwordHash,
+        agencyId: emp.agencyId ?? 1,
+        roleId: employeeRole.id,
+        employeeId: emp.id,
+        status: "active",
+      })
+      .returning();
+
+    await writeAuditLog({
+      targetUserId: user.id,
+      targetEmail: user.email,
+      actionType: "user_create",
+      outcome: "success",
+      details: { roleName: "employee", employeeId: emp.id, selfActivated: true },
+      agencyId: user.agencyId ?? 1,
+    });
+
+    res.status(201).json({
+      message: "Staff account activated successfully. You can now sign in.",
+      user: {
+        id: user.id,
+        name: user.name,
+        email: user.email,
+        roleId: user.roleId,
+        employeeId: user.employeeId,
+        status: user.status,
+      },
+    });
+  } catch (err) {
+    logger.error({ err }, "employee-register failed");
+    res.status(500).json({ error: "Failed to activate staff account" });
+  }
 });
 
 router.post("/auth/applicant-register", registerRateLimit, async (req, res): Promise<void> => {

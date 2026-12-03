@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
-import { Bell, Info, Mail, Clock, UserCircle, Building2, Briefcase, Calendar, Timer, ScanFace, Banknote, BadgeCheck, Phone } from "lucide-react";
+import { Bell, Info, Mail, Clock, UserCircle, Building2, Briefcase, Calendar, Timer, ScanFace, Banknote, BadgeCheck, Phone, Pencil, ShieldCheck, History, RefreshCw } from "lucide-react";
 import { Link } from "wouter";
 import { Badge } from "@/components/ui/badge";
 import { AppLayout } from "@/layouts/app-layout";
@@ -65,6 +65,15 @@ export default function AccountPage() {
     name?: string | null;
     email?: string | null;
     phone?: string | null;
+    maritalStatus?: string | null;
+    residentialAddress?: string | null;
+    postalAddress?: string | null;
+    city?: string | null;
+    province?: string | null;
+    emergencyContactName?: string | null;
+    emergencyContactRelationship?: string | null;
+    emergencyContactPhone?: string | null;
+    emergencyContactAddress?: string | null;
     divisionName?: string | null;
     positionTitle?: string | null;
     gradeLevel?: string | null;
@@ -73,6 +82,46 @@ export default function AccountPage() {
     status?: string | null;
   } | null>(null);
   const [employeeLoading, setEmployeeLoading] = useState(false);
+  const [selfEditForm, setSelfEditForm] = useState({
+    phone: "",
+    maritalStatus: "",
+    residentialAddress: "",
+    postalAddress: "",
+    city: "",
+    province: "",
+    emergencyContactName: "",
+    emergencyContactRelationship: "",
+    emergencyContactPhone: "",
+    emergencyContactAddress: "",
+  });
+  const [savingSelfEdit, setSavingSelfEdit] = useState(false);
+  const [myActivity, setMyActivity] = useState<Array<{
+    id: number;
+    actionType: string;
+    outcome: string;
+    details: Record<string, unknown> | null;
+    createdAt: string;
+  }>>([]);
+  const [activityLoading, setActivityLoading] = useState(false);
+
+  const loadMyActivity = async () => {
+    setActivityLoading(true);
+    try {
+      const token = getToken();
+      const res = await fetch("/api/employees/me/activity", {
+        headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+        credentials: "include",
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data)) setMyActivity(data);
+      }
+    } catch {
+      // ignore
+    } finally {
+      setActivityLoading(false);
+    }
+  };
 
   useEffect(() => {
     if (isApplicant) return;
@@ -88,6 +137,18 @@ export default function AccountPage() {
         if (res.ok && !cancelled) {
           const data = await res.json();
           setEmployeeProfile(data);
+          setSelfEditForm({
+            phone: data.phone ?? "",
+            maritalStatus: data.maritalStatus ?? "",
+            residentialAddress: data.residentialAddress ?? "",
+            postalAddress: data.postalAddress ?? "",
+            city: data.city ?? "",
+            province: data.province ?? "",
+            emergencyContactName: data.emergencyContactName ?? "",
+            emergencyContactRelationship: data.emergencyContactRelationship ?? "",
+            emergencyContactPhone: data.emergencyContactPhone ?? "",
+            emergencyContactAddress: data.emergencyContactAddress ?? "",
+          });
         }
       } catch {
         // ignore if no linked employee profile
@@ -95,8 +156,52 @@ export default function AccountPage() {
         if (!cancelled) setEmployeeLoading(false);
       }
     })();
+    loadMyActivity();
     return () => { cancelled = true; };
   }, [isApplicant]);
+
+  const handleSaveSelfEdit = async () => {
+    setSavingSelfEdit(true);
+    try {
+      const token = getToken();
+      const res = await fetch("/api/employees/me", {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify(selfEditForm),
+        credentials: "include",
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast({
+          title: "Could not save profile changes",
+          description: data.error ?? "Please check your inputs and try again.",
+          variant: "destructive",
+        });
+        return;
+      }
+      if (data.employee) {
+        setEmployeeProfile((prev) => ({ ...(prev ?? data.employee), ...data.employee }));
+      }
+      toast({
+        title: "Personal details updated",
+        description: data.changedFields?.length
+          ? `Updated ${data.changedFields.length} field(s). Change recorded in the audit log.`
+          : "No changes were detected.",
+      });
+      loadMyActivity();
+    } catch {
+      toast({
+        title: "Update failed",
+        description: "Unable to reach the server. Please try again.",
+        variant: "destructive",
+      });
+    } finally {
+      setSavingSelfEdit(false);
+    }
+  };
 
   const onSessionTimeoutChange = (value: string) => {
     const minutes = Number(value);
@@ -374,6 +479,202 @@ export default function AccountPage() {
                   </Button>
                 </Link>
               </div>
+            </CardContent>
+          </Card>
+        )}
+
+        {!isApplicant && employeeProfile && (
+          <Card data-testid="card-employee-self-edit">
+            <CardHeader className="pb-3">
+              <CardTitle className="flex items-center gap-2 text-base">
+                <Pencil className="h-4 w-4 text-primary" />
+                Update My Personal &amp; Emergency Details
+              </CardTitle>
+              <CardDescription>
+                Keep your contact details, address, and emergency contact up to date. HR-controlled fields (Division, Position, Grade, Salary) are read-only.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div className="flex items-start gap-2 rounded-md border border-blue-200 bg-blue-50/70 dark:bg-blue-950/30 dark:border-blue-900 px-3 py-2 text-xs text-blue-800 dark:text-blue-200">
+                <ShieldCheck className="h-4 w-4 shrink-0 mt-0.5" />
+                <span>Every update you submit is permanently logged with before/after values in the NISIT HR Audit Trail.</span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="space-y-1.5">
+                  <Label htmlFor="self-phone" className="text-xs">Phone Number</Label>
+                  <Input
+                    id="self-phone"
+                    value={selfEditForm.phone}
+                    onChange={(e) => setSelfEditForm((f) => ({ ...f, phone: e.target.value }))}
+                    placeholder="+675 7xxx xxxx"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="self-marital" className="text-xs">Marital Status</Label>
+                  <Select
+                    value={selfEditForm.maritalStatus || "unspecified"}
+                    onValueChange={(v) => setSelfEditForm((f) => ({ ...f, maritalStatus: v === "unspecified" ? "" : v }))}
+                  >
+                    <SelectTrigger id="self-marital">
+                      <SelectValue placeholder="Select marital status" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="unspecified">— Select —</SelectItem>
+                      <SelectItem value="Single">Single</SelectItem>
+                      <SelectItem value="Married">Married</SelectItem>
+                      <SelectItem value="Divorced">Divorced</SelectItem>
+                      <SelectItem value="Widowed">Widowed</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="space-y-1.5 sm:col-span-2">
+                  <Label htmlFor="self-res-addr" className="text-xs">Residential Address</Label>
+                  <Input
+                    id="self-res-addr"
+                    value={selfEditForm.residentialAddress}
+                    onChange={(e) => setSelfEditForm((f) => ({ ...f, residentialAddress: e.target.value }))}
+                    placeholder="Street / Section / Lot / Suburb"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="self-postal" className="text-xs">Postal Address</Label>
+                  <Input
+                    id="self-postal"
+                    value={selfEditForm.postalAddress}
+                    onChange={(e) => setSelfEditForm((f) => ({ ...f, postalAddress: e.target.value }))}
+                    placeholder="P.O. Box ..."
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="self-city" className="text-xs">City / Town</Label>
+                    <Input
+                      id="self-city"
+                      value={selfEditForm.city}
+                      onChange={(e) => setSelfEditForm((f) => ({ ...f, city: e.target.value }))}
+                      placeholder="Port Moresby"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="self-province" className="text-xs">Province</Label>
+                    <Input
+                      id="self-province"
+                      value={selfEditForm.province}
+                      onChange={(e) => setSelfEditForm((f) => ({ ...f, province: e.target.value }))}
+                      placeholder="NCD"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="pt-2 border-t">
+                <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-3">Emergency Contact</p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="self-ec-name" className="text-xs">Contact Full Name</Label>
+                    <Input
+                      id="self-ec-name"
+                      value={selfEditForm.emergencyContactName}
+                      onChange={(e) => setSelfEditForm((f) => ({ ...f, emergencyContactName: e.target.value }))}
+                      placeholder="Full name"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="self-ec-rel" className="text-xs">Relationship</Label>
+                    <Input
+                      id="self-ec-rel"
+                      value={selfEditForm.emergencyContactRelationship}
+                      onChange={(e) => setSelfEditForm((f) => ({ ...f, emergencyContactRelationship: e.target.value }))}
+                      placeholder="Spouse, Parent, Sibling..."
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="self-ec-phone" className="text-xs">Emergency Phone</Label>
+                    <Input
+                      id="self-ec-phone"
+                      value={selfEditForm.emergencyContactPhone}
+                      onChange={(e) => setSelfEditForm((f) => ({ ...f, emergencyContactPhone: e.target.value }))}
+                      placeholder="+675 7xxx xxxx"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="self-ec-addr" className="text-xs">Emergency Contact Address</Label>
+                    <Input
+                      id="self-ec-addr"
+                      value={selfEditForm.emergencyContactAddress}
+                      onChange={(e) => setSelfEditForm((f) => ({ ...f, emergencyContactAddress: e.target.value }))}
+                      placeholder="Address"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex justify-end pt-2">
+                <Button onClick={handleSaveSelfEdit} disabled={savingSelfEdit} data-testid="button-save-self-edit">
+                  {savingSelfEdit ? "Saving…" : "Save Personal Details"}
+                </Button>
+              </div>
+            </CardContent>
+          </Card>
+        )}
+
+        {!isApplicant && (
+          <Card data-testid="card-my-activity">
+            <CardHeader className="pb-3">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <CardTitle className="flex items-center gap-2 text-base">
+                    <History className="h-4 w-4 text-primary" />
+                    My Recent Activity (Audited)
+                  </CardTitle>
+                  <CardDescription>
+                    A transparent record of all actions performed under your account.
+                  </CardDescription>
+                </div>
+                <Button size="sm" variant="outline" onClick={loadMyActivity} disabled={activityLoading}>
+                  <RefreshCw className={`h-3.5 w-3.5 mr-1.5 ${activityLoading ? "animate-spin" : ""}`} />
+                  Refresh
+                </Button>
+              </div>
+            </CardHeader>
+            <CardContent>
+              {activityLoading ? (
+                <p className="text-xs text-muted-foreground">Loading your activity history…</p>
+              ) : myActivity.length === 0 ? (
+                <p className="text-xs text-muted-foreground">No audited actions recorded yet.</p>
+              ) : (
+                <div className="rounded-md border divide-y max-h-72 overflow-y-auto">
+                  {myActivity.map((item) => (
+                    <div key={item.id} className="px-3 py-2.5 flex items-center justify-between gap-3 text-xs">
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="flex items-center gap-2">
+                          <Badge variant={item.outcome === "rejected" ? "destructive" : "outline"} className="text-[11px]">
+                            {item.actionType.replace(/_/g, " ")}
+                          </Badge>
+                          <span className="text-muted-foreground">
+                            {new Date(item.createdAt).toLocaleString()}
+                          </span>
+                        </div>
+                        {item.details && (
+                          <p className="text-muted-foreground truncate">
+                            {item.actionType === "employee_self_update" && Array.isArray((item.details as Record<string, unknown>).changedFields)
+                              ? `Updated fields: ${((item.details as Record<string, unknown>).changedFields as string[]).join(", ")}`
+                              : item.actionType === "employee_attendance_punch"
+                                ? `${String((item.details as Record<string, unknown>).punchType ?? "punch")} · ${String((item.details as Record<string, unknown>).location ?? "")}`
+                                : item.actionType === "employee_leave_request"
+                                  ? `${String((item.details as Record<string, unknown>).leaveTypeName ?? "Leave")} (${String((item.details as Record<string, unknown>).days ?? "")}d)`
+                                  : JSON.stringify(item.details)}
+                          </p>
+                        )}
+                      </div>
+                      <Badge variant={item.outcome === "success" ? "secondary" : "destructive"} className="text-[10px] shrink-0">
+                        {item.outcome}
+                      </Badge>
+                    </div>
+                  ))}
+                </div>
+              )}
             </CardContent>
           </Card>
         )}

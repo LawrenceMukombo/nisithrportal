@@ -19,6 +19,7 @@ import { authMiddleware, optionalAuth, requireRole } from "../middlewares/auth";
 import { createApproval } from "./workflows";
 import { canManageEmployee, currentEmployeeId, hasSensitiveReadAccess } from "../lib/employee-access";
 import { getTenantAgencyId } from "../middlewares/tenant";
+import { writeAuditLog } from "../lib/audit";
 
 const router: IRouter = Router();
 
@@ -449,6 +450,23 @@ router.post("/leave/requests", authMiddleware, async (req, res): Promise<void> =
     } catch (e) {
       // Balance record update non-blocking
     }
+
+    await writeAuditLog({
+      performedById: req.user?.userId ?? null,
+      performedByEmail: req.user?.email ?? null,
+      actionType: "employee_leave_request",
+      details: {
+        leaveRequestId: newRequest.id,
+        employeeId: targetEmployeeId,
+        leaveTypeId: parseInt(leaveTypeId),
+        leaveTypeName: leaveType?.name ?? null,
+        startDate,
+        endDate,
+        days: calculatedDaysStr,
+        leavePeriodType: leavePeriodType || "full_day",
+      },
+      outcome: "success",
+    });
 
     res.status(201).json(newRequest);
   } catch (error) {

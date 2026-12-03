@@ -320,7 +320,7 @@ interface PositionTreeBranchProps {
   isHR: boolean;
   onEditPosition: (pos: OrgChartPosition, deptId: number) => void;
   onAddSubordinate: (parentPosId: number) => void;
-  onAssignPosition: (pos: OrgChartPosition, deptId: number) => void;
+  onAssignPosition: (pos: OrgChartPosition, deptId: number, replacingIncumbent?: IncumbentEmployee) => void;
 }
 
 function PositionTreeBranch({
@@ -347,7 +347,7 @@ function PositionTreeBranch({
     <div className="relative group/branch">
       {/* Position Node Card */}
       <div
-        className={`p-3 rounded-xl border transition-all ${
+        className={`p-3 rounded-xl border transition-all overflow-hidden min-w-0 ${
           tier.level === 1
             ? "bg-purple-50/60 border-purple-300 dark:bg-purple-950/20 dark:border-purple-800 shadow-xs"
             : tier.level === 2
@@ -445,36 +445,52 @@ function PositionTreeBranch({
         </div>
 
         {/* Assigned Incumbents List */}
-        <div className="pt-2 space-y-1.5">
+        <div className="pt-2 space-y-1.5 min-w-0">
           {position.incumbents.map((incumbent) => (
-            <Link key={incumbent.id} href={`/employees/${incumbent.id}`}>
-              <div className="flex items-center justify-between gap-2 p-2 rounded-lg bg-muted/40 hover:bg-primary/5 hover:border-primary/30 border border-transparent transition-colors cursor-pointer group">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <div className="w-7 h-7 rounded-full bg-primary/15 text-primary flex items-center justify-center font-bold text-[10px] shrink-0">
-                    {incumbent.name.split(" ").map((w) => w[0]).slice(0, 2).join("").toUpperCase()}
-                  </div>
-                  <div className="min-w-0">
+            <div
+              key={incumbent.id}
+              className="flex flex-wrap items-center justify-between gap-2 p-2 rounded-lg bg-muted/40 hover:bg-primary/5 border border-transparent hover:border-primary/25 transition-colors min-w-0"
+            >
+              <Link href={`/employees/${incumbent.id}`} className="flex items-center gap-2 min-w-0 flex-1 group">
+                <div className="w-7 h-7 rounded-full bg-primary/15 text-primary flex items-center justify-center font-bold text-[10px] shrink-0">
+                  {incumbent.name.split(" ").map((w) => w[0]).slice(0, 2).join("").toUpperCase()}
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5 min-w-0">
                     <p className="font-semibold text-xs text-foreground group-hover:text-primary transition-colors truncate">
                       {incumbent.name}
                     </p>
-                    <p className="text-[10px] text-muted-foreground truncate">
-                      <span className="font-mono">{incumbent.employeeNumber}</span>
-                      {incumbent.gradeLevel ? ` · ${incumbent.gradeLevel}` : ""}
-                      {incumbent.email ? ` · ${incumbent.email}` : incumbent.phone ? ` · ${incumbent.phone}` : ""}
-                    </p>
+                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 shrink-0" title={`Status: ${incumbent.status || "Active"}`} />
                   </div>
+                  <p className="text-[10px] text-muted-foreground truncate">
+                    <span className="font-mono">{incumbent.employeeNumber}</span>
+                    {incumbent.gradeLevel ? ` · ${incumbent.gradeLevel}` : ""}
+                    {incumbent.email ? ` · ${incumbent.email}` : incumbent.phone ? ` · ${incumbent.phone}` : ""}
+                  </p>
                 </div>
-                <span className="h-2 w-2 rounded-full bg-emerald-500 shrink-0" title={`Status: ${incumbent.status || "Active"}`} />
-              </div>
-            </Link>
+              </Link>
+              {(isAdmin || isHR) && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => onAssignPosition(position, deptId, incumbent)}
+                  className="h-6 text-[10px] px-2 shrink-0 border-primary/30 text-primary hover:bg-primary/10"
+                  title={`Reassign ${incumbent.name} or replace incumbent in this position`}
+                >
+                  <UserCog className="w-3 h-3 mr-1" />
+                  Reassign
+                </Button>
+              )}
+            </div>
           ))}
 
           {/* Vacant Card Slot */}
           {position.vacantCount > 0 && (
-            <div className="p-2 rounded-lg border border-dashed border-amber-400 bg-amber-50/60 dark:bg-amber-950/30 text-xs flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <UserX className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
-                <div>
+            <div className="p-2.5 rounded-lg border border-dashed border-amber-400 bg-amber-50/60 dark:bg-amber-950/30 text-xs flex flex-col gap-2 min-w-0">
+              <div className="flex items-start gap-2 min-w-0">
+                <UserX className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                <div className="min-w-0">
                   <p className="font-bold text-[10px] text-amber-800 dark:text-amber-300">
                     VACANT ({position.vacantCount} Slot{position.vacantCount > 1 ? "s" : ""})
                   </p>
@@ -483,7 +499,7 @@ function PositionTreeBranch({
               </div>
 
               {(isAdmin || isHR) && (
-                <div className="flex items-center gap-1.5 shrink-0">
+                <div className="flex flex-wrap items-center gap-1.5">
                   <Link
                     href={`/jobs/new?positionId=${position.id}&departmentId=${deptId}&title=${encodeURIComponent(
                       position.title
@@ -494,7 +510,7 @@ function PositionTreeBranch({
                     <Button
                       size="sm"
                       variant="outline"
-                      className="h-6 text-[10px] px-2 border-amber-500 text-amber-700 hover:bg-amber-100 dark:text-amber-300 shrink-0 font-medium"
+                      className="h-6 text-[10px] px-2 border-amber-500 text-amber-700 hover:bg-amber-100 dark:text-amber-300 font-medium"
                       title="Post a job vacancy requisition to recruit for this position"
                     >
                       <Briefcase className="w-3 h-3 mr-1" />
@@ -507,7 +523,7 @@ function PositionTreeBranch({
                     size="sm"
                     variant="outline"
                     onClick={() => onAssignPosition(position, deptId)}
-                    className="h-6 text-[10px] px-2 border-emerald-500 text-emerald-700 hover:bg-emerald-100 dark:text-emerald-300 shrink-0 font-medium"
+                    className="h-6 text-[10px] px-2 border-emerald-500 text-emerald-700 hover:bg-emerald-100 dark:text-emerald-300 font-medium"
                     title="Assign an existing employee to this vacant establishment position"
                   >
                     <UserPlus className="w-3 h-3 mr-1" />
@@ -538,11 +554,11 @@ function PositionTreeBranch({
 
       {/* Children Tree Branch with Visual Connector Line */}
       {hasChildren && isExpanded && (
-        <div className="ml-3 sm:ml-5 pl-2.5 sm:pl-3 border-l-2 border-primary/30 space-y-2.5 mt-2.5 relative">
+        <div className="ml-2 sm:ml-3 pl-2 sm:pl-2.5 border-l-2 border-primary/30 space-y-2.5 mt-2.5 relative min-w-0">
           {children.map((childNode) => (
-            <div key={childNode.position.id} className="relative">
+            <div key={childNode.position.id} className="relative min-w-0">
               {/* Horizontal line stub connecting to branch */}
-              <div className="absolute -left-2.75 sm:-left-3.25 top-4 w-2.5 sm:w-3 h-0.5 bg-primary/30" />
+              <div className="absolute -left-2 sm:-left-2.5 top-4 w-2 sm:w-2.5 h-0.5 bg-primary/30" />
               <PositionTreeBranch
                 node={childNode}
                 deptId={deptId}
@@ -754,8 +770,12 @@ export default function OrgChartPage() {
     return list.sort((a, b) => a.name.localeCompare(b.name));
   }, [employeesList, data?.allActiveStaff, data?.departments]);
 
-  // Assign existing employee to a position modal state
-  const [assignTarget, setAssignTarget] = useState<{ position: OrgChartPosition; deptId: number } | null>(null);
+  // Assign / Reassign existing employee to a position modal state
+  const [assignTarget, setAssignTarget] = useState<{
+    position: OrgChartPosition;
+    deptId: number;
+    replacingIncumbent?: IncumbentEmployee;
+  } | null>(null);
   const [selectedAssignEmployeeId, setSelectedAssignEmployeeId] = useState<string>("");
   const [syncGradeOnAssign, setSyncGradeOnAssign] = useState<boolean>(true);
 
@@ -775,8 +795,12 @@ export default function OrgChartPage() {
     [activeStaffList, selectedAssignEmployeeId]
   );
 
-  const handleOpenAssignPosition = (position: OrgChartPosition, deptId: number) => {
-    setAssignTarget({ position, deptId });
+  const handleOpenAssignPosition = (
+    position: OrgChartPosition,
+    deptId: number,
+    replacingIncumbent?: IncumbentEmployee
+  ) => {
+    setAssignTarget({ position, deptId, replacingIncumbent });
     setSelectedAssignEmployeeId("");
     setSyncGradeOnAssign(true);
   };
@@ -787,12 +811,33 @@ export default function OrgChartPage() {
       departmentId,
       positionId,
       gradeLevel,
+      replacingEmployeeId,
     }: {
-      employeeId: number;
+      employeeId?: number;
       departmentId: number;
       positionId: number;
       gradeLevel?: string;
+      replacingEmployeeId?: number;
     }) => {
+      // If reassigning/replacing an existing incumbent, vacate their previous slot first
+      if (replacingEmployeeId) {
+        const unassignRes = await fetch(`/api/employees/${replacingEmployeeId}`, {
+          method: "PATCH",
+          headers: {
+            "Content-Type": "application/json",
+            ...getAuthHeader(),
+          },
+          credentials: "include",
+          body: JSON.stringify({ positionId: null }),
+        });
+        if (!unassignRes.ok) {
+          const errBody = await unassignRes.json().catch(() => ({}));
+          throw new Error(errBody.error || "Failed to unassign previous incumbent");
+        }
+      }
+
+      if (!employeeId) return { unassigned: true };
+
       const res = await fetch(`/api/employees/${employeeId}`, {
         method: "PATCH",
         headers: {
@@ -810,20 +855,27 @@ export default function OrgChartPage() {
       if (!res.ok) throw new Error(body.error || "Failed to assign employee to position");
       return body;
     },
-    onSuccess: () => {
+    onSuccess: (data) => {
       queryClient.invalidateQueries({ queryKey: ["/api/org-chart"] });
       queryClient.invalidateQueries({ queryKey: ["/api/employees"] });
-      toast({
-        title: "Employee Assigned",
-        description: `${selectedAssignEmployee?.name || "Employee"} has been assigned to ${assignTarget?.position.title}.`,
-      });
+      if (data?.unassigned) {
+        toast({
+          title: "Officer Unassigned",
+          description: `${assignTarget?.replacingIncumbent?.name || "Officer"} has been removed from ${assignTarget?.position.title}.`,
+        });
+      } else {
+        toast({
+          title: assignTarget?.replacingIncumbent ? "Position Reassigned" : "Employee Assigned",
+          description: `${selectedAssignEmployee?.name || "Employee"} is now assigned to ${assignTarget?.position.title}.`,
+        });
+      }
       setAssignTarget(null);
       setSelectedAssignEmployeeId("");
     },
     onError: (err: any) => {
       toast({
         title: "Assignment Failed",
-        description: err?.message || "Could not assign employee to this position.",
+        description: err?.message || "Could not update position assignment.",
         variant: "destructive",
       });
     },
@@ -1611,11 +1663,15 @@ export default function OrgChartPage() {
         minWidth: 100,
         render: (row) => (
           <div className="flex items-center gap-1">
-            {(isAdmin || isHR) && row.vacantCount > 0 && (
+            {(isAdmin || isHR) && (row.vacantCount > 0 || row.filledCount > 0) && (
               <Button
                 size="sm"
                 variant="ghost"
-                className="h-7 px-2 text-emerald-700 hover:text-emerald-800 hover:bg-emerald-50 text-xs"
+                className={`h-7 px-2 text-xs ${
+                  row.vacantCount > 0
+                    ? "text-emerald-700 hover:text-emerald-800 hover:bg-emerald-50"
+                    : "text-primary hover:bg-primary/10"
+                }`}
                 onClick={() => {
                   const posObj: OrgChartPosition = {
                     id: row.id,
@@ -1632,12 +1688,25 @@ export default function OrgChartPage() {
                     isVacant: row.vacantCount > 0,
                     incumbents: row.incumbents,
                   };
-                  handleOpenAssignPosition(posObj, row.departmentId);
+                  handleOpenAssignPosition(
+                    posObj,
+                    row.departmentId,
+                    row.vacantCount === 0 ? row.incumbents[0] : undefined
+                  );
                 }}
-                title="Assign an existing employee to this vacant position"
+                title={row.vacantCount > 0 ? "Assign an existing employee to this vacant position" : "Reassign current incumbent"}
               >
-                <UserPlus className="h-3.5 w-3.5 mr-1" />
-                Assign
+                {row.vacantCount > 0 ? (
+                  <>
+                    <UserPlus className="h-3.5 w-3.5 mr-1" />
+                    Assign
+                  </>
+                ) : (
+                  <>
+                    <UserCog className="h-3.5 w-3.5 mr-1" />
+                    Reassign
+                  </>
+                )}
               </Button>
             )}
             {(isAdmin || isHR) && (
@@ -2055,8 +2124,8 @@ export default function OrgChartPage() {
                     <div className="flex items-center justify-center gap-2 text-indigo-700 dark:text-indigo-400 font-bold text-xs uppercase tracking-wider">
                       <ShieldCheck className="w-4 h-4" /> Statutory Apex Body
                     </div>
-                    <h3 className="font-bold text-sm text-foreground mt-0.5">NISIT National Council</h3>
-                    <p className="text-[11px] text-muted-foreground">Appointed under the NISIT Act (PNG Statutory Framework)</p>
+                    <h3 className="font-bold text-sm text-foreground mt-0.5">Department of Commerce and Industry</h3>
+                    <p className="text-[11px] text-muted-foreground">Independent State of Papua New Guinea</p>
                   </div>
                   {/* Stem Line down */}
                   <div className="w-0.5 h-8 bg-border" />
@@ -3366,21 +3435,32 @@ export default function OrgChartPage() {
             }
           }}
         >
-          <DialogContent className="sm:max-w-[520px]">
+          <DialogContent className="w-[calc(100vw-2rem)] sm:max-w-[520px] max-h-[90vh] overflow-y-auto overflow-x-hidden">
             <DialogHeader>
               <DialogTitle className="flex items-center gap-2 text-base">
-                <UserPlus className="w-4 h-4 text-emerald-600" />
-                Assign Employee to Position
+                {assignTarget?.replacingIncumbent ? (
+                  <>
+                    <UserCog className="w-4 h-4 text-primary" />
+                    Reassign Position Incumbent
+                  </>
+                ) : (
+                  <>
+                    <UserPlus className="w-4 h-4 text-emerald-600" />
+                    Assign Employee to Position
+                  </>
+                )}
               </DialogTitle>
               <DialogDescription>
-                Select an existing employee from the NISIT workforce directory to place into this establishment slot.
+                {assignTarget?.replacingIncumbent
+                  ? "Select another existing employee to take over this position, or unassign the current officer."
+                  : "Select an existing employee from the NISIT workforce directory to place into this establishment slot."}
               </DialogDescription>
             </DialogHeader>
 
             {assignTarget && (
-              <div className="space-y-4 text-sm">
+              <div className="space-y-4 text-sm min-w-0">
                 {/* Target Position Summary */}
-                <div className="rounded-lg border bg-muted/30 px-3.5 py-2.5 flex items-center justify-between gap-3">
+                <div className="rounded-lg border bg-muted/30 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
                   <div className="min-w-0">
                     <p className="font-semibold text-foreground truncate">{assignTarget.position.title}</p>
                     <p className="text-xs text-muted-foreground truncate">
@@ -3393,11 +3473,48 @@ export default function OrgChartPage() {
                     <Badge variant="secondary" className="text-xs">
                       {assignTarget.position.gradeLevel}
                     </Badge>
-                    <Badge variant="outline" className="text-xs border-amber-400 text-amber-700">
-                      {assignTarget.position.vacantCount} vacant
-                    </Badge>
+                    {assignTarget.position.vacantCount > 0 ? (
+                      <Badge variant="outline" className="text-xs border-amber-400 text-amber-700">
+                        {assignTarget.position.vacantCount} vacant
+                      </Badge>
+                    ) : (
+                      <Badge variant="outline" className="text-xs border-emerald-400 text-emerald-700">
+                        {assignTarget.position.filledCount}/{assignTarget.position.totalCount} filled
+                      </Badge>
+                    )}
                   </div>
                 </div>
+
+                {/* Current Incumbent Banner when Reassigning */}
+                {assignTarget.replacingIncumbent && (
+                  <div className="rounded-lg border border-amber-300 bg-amber-50/70 dark:bg-amber-950/30 p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div className="min-w-0">
+                      <p className="text-[11px] text-amber-800 dark:text-amber-300 font-semibold">Current Incumbent</p>
+                      <p className="font-semibold text-foreground truncate">
+                        {assignTarget.replacingIncumbent.name}{" "}
+                        <span className="font-mono font-normal text-muted-foreground">
+                          ({assignTarget.replacingIncumbent.employeeNumber})
+                        </span>
+                      </p>
+                    </div>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={assignEmployeeMutation.isPending}
+                      onClick={() => {
+                        assignEmployeeMutation.mutate({
+                          departmentId: assignTarget.deptId,
+                          positionId: assignTarget.position.id,
+                          replacingEmployeeId: assignTarget.replacingIncumbent!.id,
+                        });
+                      }}
+                      className="h-7 text-xs border-amber-400 text-amber-800 hover:bg-amber-100"
+                    >
+                      Unassign Officer
+                    </Button>
+                  </div>
+                )}
 
                 {/* Searchable Existing Employee Picker */}
                 <div className="space-y-1.5">
@@ -3505,10 +3622,15 @@ export default function OrgChartPage() {
                     departmentId: assignTarget.deptId,
                     positionId: assignTarget.position.id,
                     gradeLevel: syncGradeOnAssign ? assignTarget.position.gradeLevel : undefined,
+                    replacingEmployeeId: assignTarget.replacingIncumbent?.id,
                   });
                 }}
               >
-                {assignEmployeeMutation.isPending ? "Assigning…" : "Assign Employee"}
+                {assignEmployeeMutation.isPending
+                  ? "Saving…"
+                  : assignTarget?.replacingIncumbent
+                    ? "Reassign Position"
+                    : "Assign Employee"}
               </Button>
             </DialogFooter>
           </DialogContent>

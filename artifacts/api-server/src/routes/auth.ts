@@ -465,7 +465,6 @@ router.post("/auth/login", loginRateLimit, async (req, res): Promise<void> => {
     });
   } catch (err: any) {
     logger.error(err, "Login internal error occurred");
-    console.error("DETAILED LOGIN ERROR:", err);
 
     const isDbUnavailable =
       err?.code === "ECONNREFUSED" ||

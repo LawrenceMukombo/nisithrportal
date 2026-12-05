@@ -456,8 +456,11 @@ router.delete(
   async (req: Request, res: Response): Promise<void> => {
     try {
       const id = parseIntParam(req.params.id);
-      await db.delete(clockingDevicesTable).where(eq(clockingDevicesTable.id, id));
-      res.json({ success: true, message: "Device deleted successfully" });
+      await db
+        .update(clockingDevicesTable)
+        .set({ status: "inactive", updatedAt: new Date() })
+        .where(eq(clockingDevicesTable.id, id));
+      res.json({ success: true, message: "Device deactivated and archived successfully" });
     } catch (error) {
       res.status(500).json({ error: "Failed to delete clocking device" });
     }

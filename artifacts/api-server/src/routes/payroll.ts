@@ -18,6 +18,7 @@ import { authMiddleware, requireRole } from "../middlewares/auth";
 import { getTenantAgencyId } from "../middlewares/tenant";
 import { currentEmployeeId, canReadEmployee } from "../lib/employee-access";
 import { logger } from "../lib/logger";
+import { writeAuditLog } from "../lib/audit";
 import {
   calculateEmployeePayroll,
   calculatePSTRate,
@@ -1022,8 +1023,15 @@ router.post("/payroll/items/:id/email", authMiddleware, async (req: Request, res
       return;
     }
 
-    const isPrivileged = ["admin", "hr_officer", "executive"].includes(userRole);
+    const isPrivileged = ["admin", "hr_manager", "hr_officer", "executive"].includes(userRole);
     if (!isPrivileged && callerEmpId !== row.employee_id) {
+      await writeAuditLog({
+        performedById: userId ?? null,
+        performedByEmail: (req as any).user?.email ?? null,
+        actionType: "employee_unauthorized_access",
+        outcome: "rejected",
+        details: { attemptedAction: "email_payslip", payrollItemId: itemId, targetEmployeeId: row.employee_id },
+      });
       res.status(403).json({ success: false, message: "Unauthorized to distribute this payslip" });
       return;
     }
@@ -1118,6 +1126,21 @@ router.post("/payroll/items/:id/email", authMiddleware, async (req: Request, res
           email_delivery_error = NULL
       WHERE id = ${itemId}
     `);
+
+    await writeAuditLog({
+      performedById: userId ?? null,
+      performedByEmail: (req as any).user?.email ?? null,
+      targetEmail,
+      actionType: "employee_document_action",
+      outcome: "success",
+      details: {
+        subAction: "payslip_email_sent",
+        payrollItemId: itemId,
+        employeeId: row.employee_id,
+        payslipNumber: row.payslip_number,
+        usedRecipientOverride: Boolean(recipientOverride),
+      },
+    });
 
     await db.execute(sql`
       INSERT INTO payroll_audit_logs (period_id, action, performed_by_user_id, details)

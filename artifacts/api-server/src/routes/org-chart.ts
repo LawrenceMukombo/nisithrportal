@@ -67,8 +67,11 @@ function sortDivisionsByConfig<T extends { id: number; name: string; code?: stri
 // GET /api/org-chart - Generate full organizational hierarchy tree (authenticated staff only)
 router.get("/org-chart", authMiddleware, async (req, res): Promise<void> => {
   try {
-    const agencies = await db.select().from(agenciesTable).limit(1);
-    const agency = agencies[0] || { id: 1, name: "National Institute of Standards & Industrial Technology (NISIT)", configuration: null };
+    const tenantAgencyId = getTenantAgencyId(req);
+    const agencies = tenantAgencyId != null
+      ? await db.select().from(agenciesTable).where(eq(agenciesTable.id, tenantAgencyId)).limit(1)
+      : await db.select().from(agenciesTable).limit(1);
+    const agency = agencies[0] || { id: tenantAgencyId ?? 1, name: "National Institute of Standards & Industrial Technology (NISIT)", configuration: null };
     const config = (agency.configuration as Record<string, any> | null) ?? {};
     const divisionOrder: number[] | undefined = Array.isArray(config.divisionOrder) ? config.divisionOrder : undefined;
 
@@ -79,7 +82,10 @@ router.get("/org-chart", authMiddleware, async (req, res): Promise<void> => {
     const activeDepts = sortedAllDepts.filter((d) => (d.status || "active") === "active" && d.code !== "DIV-ADM");
 
     const positions = await db.select().from(positionsTable).where(eq(positionsTable.status, "active")).orderBy(positionsTable.title);
-    const employees = await db.select().from(employeesTable).where(eq(employeesTable.status, "active")).orderBy(employeesTable.name);
+    const allActiveEmployees = await db.select().from(employeesTable).where(eq(employeesTable.status, "active")).orderBy(employeesTable.name);
+    const employees = tenantAgencyId != null
+      ? allActiveEmployees.filter((e) => e.agencyId == null || e.agencyId === tenantAgencyId)
+      : allActiveEmployees;
 
     const mapDivisionRecord = (d: typeof sortedAllDepts[number]) => {
       const deptEmployees = employees.filter((e) => e.departmentId === d.id);
@@ -542,7 +548,10 @@ router.delete("/org-chart/positions/:id", authMiddleware, requireRole("admin", "
       return;
     }
 
-    await db.delete(positionsTable).where(eq(positionsTable.id, posId));
+    await db
+      .update(positionsTable)
+      .set({ status: "archived", updatedAt: new Date() })
+      .where(eq(positionsTable.id, posId));
 
     await writeAuditLog({
       performedById: req.user?.userId ?? null,
@@ -551,11 +560,11 @@ router.delete("/org-chart/positions/:id", authMiddleware, requireRole("admin", "
       targetEmail: null,
       actionType: "position_delete",
       outcome: "success",
-      details: { positionId: posId },
+      details: { positionId: posId, mode: "soft_archive" },
       agencyId: req.user?.agencyId || 1,
     });
 
-    res.json({ success: true, message: "Position deleted successfully" });
+    res.json({ success: true, message: "Position archived successfully" });
   } catch (error) {
     res.status(500).json({ error: "Failed to delete position" });
   }

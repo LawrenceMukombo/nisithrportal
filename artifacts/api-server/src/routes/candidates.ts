@@ -52,7 +52,7 @@ const candidateIdsForAgencySubquery = (agencyId: number) =>
       )
     );
 
-router.get("/candidates", authMiddleware, requireRole("admin", "hr_officer", "hiring_manager"), async (req, res): Promise<void> => {
+router.get("/candidates", authMiddleware, requireRole("admin", "hr_manager", "hr_officer", "hiring_manager"), async (req, res): Promise<void> => {
   const agencyId = getTenantAgencyId(req);
 
   if (agencyId != null) {
@@ -69,7 +69,7 @@ router.get("/candidates", authMiddleware, requireRole("admin", "hr_officer", "hi
   res.json(candidates);
 });
 
-router.post("/candidates", async (req, res): Promise<void> => {
+router.post("/candidates", authMiddleware, requireRole("admin", "hr_manager", "hr_officer"), async (req, res): Promise<void> => {
   const parsed = CreateCandidateBody.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.message });
@@ -84,7 +84,7 @@ router.post("/candidates", async (req, res): Promise<void> => {
   res.status(201).json(candidate);
 });
 
-router.get("/candidates/:id", authMiddleware, requireRole("admin", "hr_officer", "hiring_manager"), async (req, res): Promise<void> => {
+router.get("/candidates/:id", authMiddleware, requireRole("admin", "hr_manager", "hr_officer", "hiring_manager"), async (req, res): Promise<void> => {
   const params = GetCandidateParams.safeParse({ id: parseIntParam(req.params.id) });
   if (!params.success) {
     res.status(400).json({ error: "Invalid candidate id" });
@@ -111,7 +111,7 @@ router.get("/candidates/:id", authMiddleware, requireRole("admin", "hr_officer",
   res.json(candidate);
 });
 
-router.patch("/candidates/:id", authMiddleware, requireRole("admin", "hr_officer"), async (req, res): Promise<void> => {
+router.patch("/candidates/:id", authMiddleware, requireRole("admin", "hr_manager", "hr_officer"), async (req, res): Promise<void> => {
   const params = UpdateCandidateParams.safeParse({ id: parseIntParam(req.params.id) });
   if (!params.success) {
     res.status(400).json({ error: "Invalid candidate id" });

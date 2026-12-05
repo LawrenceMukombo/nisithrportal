@@ -237,12 +237,42 @@ router.get("/hr-letters/authorized-signatories", authMiddleware, async (req, res
   }
 });
 
-// GET /api/hr-letters - List HR letter requests
-router.get("/hr-letters", authMiddleware, requireRole("admin", "hr_manager", "hr_officer"), async (req, res): Promise<void> => {
+// GET /api/hr-letters - List HR letter requests (HR/Admin/Executive see agency; employees see own)
+router.get("/hr-letters", authMiddleware, async (req, res): Promise<void> => {
   try {
     const employeeIdParam = req.query.employee_id ? parseInt(req.query.employee_id as string) : undefined;
+    const isPrivileged =
+      hasHrAccess(req) ||
+      ["admin", "hr_manager", "hr_officer", "executive"].includes(req.user?.roleName || "");
     const conditions = [];
-    if (employeeIdParam) conditions.push(eq(hrLetterRequestsTable.employeeId, employeeIdParam));
+
+    if (isPrivileged) {
+      const tenantAgencyId = getTenantAgencyId(req);
+      if (tenantAgencyId != null) {
+        conditions.push(eq(employeesTable.agencyId, tenantAgencyId));
+      }
+      if (employeeIdParam && !isNaN(employeeIdParam)) {
+        conditions.push(eq(hrLetterRequestsTable.employeeId, employeeIdParam));
+      }
+    } else {
+      const ownEmployeeId = await currentEmployeeId(req);
+      if (!ownEmployeeId) {
+        res.json([]);
+        return;
+      }
+      if (employeeIdParam && !isNaN(employeeIdParam) && employeeIdParam !== ownEmployeeId) {
+        await writeAuditLog({
+          performedById: req.user?.userId ?? null,
+          performedByEmail: req.user?.email ?? null,
+          actionType: "employee_unauthorized_access",
+          outcome: "rejected",
+          details: { attemptedAction: "list_hr_letters", targetEmployeeId: employeeIdParam },
+        });
+        res.status(403).json({ error: "Forbidden: You can only view your own HR letter requests" });
+        return;
+      }
+      conditions.push(eq(hrLetterRequestsTable.employeeId, ownEmployeeId));
+    }
 
     const requests = await db
       .select({

@@ -4,56 +4,68 @@ import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { AuthProvider } from "@/contexts/auth-context";
 import { useAuth } from "@/contexts/use-auth";
-import { useEffect } from "react";
+import { useEffect, lazy, Suspense } from "react";
 import NotFound from "@/pages/not-found";
 import LandingPage from "@/pages/landing";
 import LoginPage from "@/pages/login";
-import ApplicantRegisterPage from "@/pages/applicant-register";
-import DashboardPage from "@/pages/dashboard";
-import JobsPage from "@/pages/jobs";
-import JobDetailPage from "@/pages/job-detail";
-import JobFormPage from "@/pages/job-form";
-import CandidatesPage from "@/pages/candidates";
-import CandidateDetailPage from "@/pages/candidate-detail";
-import ApplicationsPage from "@/pages/applications";
-import ApplicationDetailPage from "@/pages/application-detail";
-import EmployeesPage from "@/pages/employees";
-import EmployeeDetailPage from "@/pages/employee-detail";
-import ContractsPage from "@/pages/contracts";
-import ContractDetailPage from "@/pages/contract-detail";
-import AgenciesPage from "@/pages/agencies";
-import DepartmentsPage from "@/pages/departments";
-import UsersPage from "@/pages/users";
-import ContractFormPage from "@/pages/contract-form";
-import EmployeeFormPage from "@/pages/employee-form";
-import MyApplicationsPage from "@/pages/my-applications";
-import AccountPage from "@/pages/account";
-import TrackApplicationPage from "@/pages/track-application";
-import ShortlistedPage from "@/pages/shortlisted";
-import RecruitmentWorkflowPage from "@/pages/recruitment-workflow";
-import IntegrationBuilderPage from "@/pages/integration-builder";
-import ResetRequestPage from "@/pages/reset-request";
-import ResetPasswordPage from "@/pages/reset-password";
-import UnsubscribedPage from "@/pages/unsubscribed";
-import PipelineSlaSettingsPage from "@/pages/pipeline-sla-settings";
-import OrgChartPage from "@/pages/org-chart";
-import LeaveManagementPage from "@/pages/leave";
-import AttendancePage from "@/pages/attendance";
-import OnboardingPage from "@/pages/onboarding";
-import OffboardingPage from "@/pages/offboarding";
-import PerformancePage from "@/pages/performance";
-import TrainingPage from "@/pages/training";
-import BenefitsPage from "@/pages/benefits";
-import HousingPage from "@/pages/housing";
-import DocumentsVaultPage from "@/pages/documents";
-import HRLettersPage from "@/pages/hr-letters";
-import ReportsPage from "@/pages/reports";
-import ExecutiveDashboardPage from "@/pages/executive-dashboard";
-import HelpGuidePage from "@/pages/help-guide";
-import MessagesPage from "@/pages/messages";
-import PayrollPage from "@/pages/payroll";
-import TimeHistoryPage from "@/pages/time-history";
-import KioskPage from "@/pages/kiosk";
+
+const ApplicantRegisterPage = lazy(() => import("@/pages/applicant-register"));
+const DashboardPage = lazy(() => import("@/pages/dashboard"));
+const JobsPage = lazy(() => import("@/pages/jobs"));
+const JobDetailPage = lazy(() => import("@/pages/job-detail"));
+const JobFormPage = lazy(() => import("@/pages/job-form"));
+const CandidatesPage = lazy(() => import("@/pages/candidates"));
+const CandidateDetailPage = lazy(() => import("@/pages/candidate-detail"));
+const ApplicationsPage = lazy(() => import("@/pages/applications"));
+const ApplicationDetailPage = lazy(() => import("@/pages/application-detail"));
+const EmployeesPage = lazy(() => import("@/pages/employees"));
+const EmployeeDetailPage = lazy(() => import("@/pages/employee-detail"));
+const ContractsPage = lazy(() => import("@/pages/contracts"));
+const ContractDetailPage = lazy(() => import("@/pages/contract-detail"));
+const AgenciesPage = lazy(() => import("@/pages/agencies"));
+const DepartmentsPage = lazy(() => import("@/pages/departments"));
+const UsersPage = lazy(() => import("@/pages/users"));
+const ContractFormPage = lazy(() => import("@/pages/contract-form"));
+const EmployeeFormPage = lazy(() => import("@/pages/employee-form"));
+const MyApplicationsPage = lazy(() => import("@/pages/my-applications"));
+const AccountPage = lazy(() => import("@/pages/account"));
+const TrackApplicationPage = lazy(() => import("@/pages/track-application"));
+const ShortlistedPage = lazy(() => import("@/pages/shortlisted"));
+const RecruitmentWorkflowPage = lazy(() => import("@/pages/recruitment-workflow"));
+const IntegrationBuilderPage = lazy(() => import("@/pages/integration-builder"));
+const ResetRequestPage = lazy(() => import("@/pages/reset-request"));
+const ResetPasswordPage = lazy(() => import("@/pages/reset-password"));
+const UnsubscribedPage = lazy(() => import("@/pages/unsubscribed"));
+const PipelineSlaSettingsPage = lazy(() => import("@/pages/pipeline-sla-settings"));
+const OrgChartPage = lazy(() => import("@/pages/org-chart"));
+const LeaveManagementPage = lazy(() => import("@/pages/leave"));
+const AttendancePage = lazy(() => import("@/pages/attendance"));
+const OnboardingPage = lazy(() => import("@/pages/onboarding"));
+const OffboardingPage = lazy(() => import("@/pages/offboarding"));
+const PerformancePage = lazy(() => import("@/pages/performance"));
+const TrainingPage = lazy(() => import("@/pages/training"));
+const BenefitsPage = lazy(() => import("@/pages/benefits"));
+const HousingPage = lazy(() => import("@/pages/housing"));
+const DocumentsVaultPage = lazy(() => import("@/pages/documents"));
+const HRLettersPage = lazy(() => import("@/pages/hr-letters"));
+const ReportsPage = lazy(() => import("@/pages/reports"));
+const ExecutiveDashboardPage = lazy(() => import("@/pages/executive-dashboard"));
+const HelpGuidePage = lazy(() => import("@/pages/help-guide"));
+const MessagesPage = lazy(() => import("@/pages/messages"));
+const PayrollPage = lazy(() => import("@/pages/payroll"));
+const TimeHistoryPage = lazy(() => import("@/pages/time-history"));
+const KioskPage = lazy(() => import("@/pages/kiosk"));
+
+function RouteLoadingFallback() {
+  return (
+    <div className="min-h-screen flex items-center justify-center bg-background">
+      <div className="flex flex-col items-center gap-2 text-muted-foreground">
+        <div className="h-7 w-7 rounded-full border-2 border-primary border-t-transparent animate-spin" />
+        <p className="text-xs font-medium">Loading module…</p>
+      </div>
+    </div>
+  );
+}
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -252,7 +264,7 @@ function Router() {
         {() => <ProtectedRoute component={MyApplicationsPage} roles={["applicant"]} />}
       </Route>
       <Route path="/account">
-        {() => <ProtectedRoute component={AccountPage} roles={["applicant", "admin", "hr_officer", "hiring_manager", "executive"]} />}
+        {() => <ProtectedRoute component={AccountPage} />}
       </Route>
       <Route path="/track-application" component={TrackApplicationPage} />
       <Route path="/workflow">
@@ -276,7 +288,9 @@ function App() {
         <TooltipProvider>
           <ThemeInit />
           <WouterRouter base={import.meta.env.BASE_URL.replace(/\/$/, "")}>
-            <Router />
+            <Suspense fallback={<RouteLoadingFallback />}>
+              <Router />
+            </Suspense>
           </WouterRouter>
           <Toaster />
         </TooltipProvider>

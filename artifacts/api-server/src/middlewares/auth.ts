@@ -23,6 +23,7 @@ export interface JwtPayload {
   roleId: number | null;
   agencyId: number | null;
   roleName: string | null;
+  rolePermissions?: Record<string, boolean | string[]> | null;
   tokenVersion: number;
 }
 
@@ -53,7 +54,13 @@ export async function authMiddleware(req: Request, res: Response, next: NextFunc
   let token: string | null = null;
   if (authHeader && authHeader.startsWith("Bearer ")) {
     token = authHeader.slice(7);
-  } else if (typeof req.query.token === "string" && req.query.token.trim().length > 0) {
+  } else if (
+    req.method === "GET" &&
+    typeof req.query.token === "string" &&
+    req.query.token.trim().length > 0 &&
+    /(\/pdf|\/download|\/document|\/payslip|\/export|\/letter|\/storage)/i.test(req.path)
+  ) {
+    // Restrict query-string JWTs strictly to GET file/PDF download endpoints
     token = req.query.token.trim();
   }
 
@@ -83,13 +90,17 @@ export async function authMiddleware(req: Request, res: Response, next: NextFunc
     }
 
     let roleName = payload.roleName;
+    let rolePermissions: Record<string, boolean | string[]> | null = null;
     if (userRecord.roleId != null) {
       const [role] = await db
-        .select({ name: rolesTable.name })
+        .select({ name: rolesTable.name, permissions: rolesTable.permissions })
         .from(rolesTable)
         .where(eq(rolesTable.id, userRecord.roleId));
       if (role?.name) {
         roleName = role.name;
+      }
+      if (role?.permissions && typeof role.permissions === "object") {
+        rolePermissions = role.permissions as Record<string, boolean | string[]>;
       }
     }
 
@@ -98,11 +109,25 @@ export async function authMiddleware(req: Request, res: Response, next: NextFunc
       roleId: userRecord.roleId,
       agencyId: userRecord.agencyId ?? payload.agencyId ?? 1,
       roleName,
+      rolePermissions,
     };
     next();
   } catch {
     res.status(401).json({ error: "Unauthorized: Invalid or expired token" });
   }
+}
+
+export function hasRolePermission(
+  permissions: Record<string, boolean | string[]> | null | undefined,
+  resource: string,
+  action: string
+): boolean {
+  if (!permissions) return false;
+  if (permissions.all === true) return true;
+  const entry = permissions[resource];
+  if (entry === true) return true;
+  if (Array.isArray(entry)) return entry.includes(action);
+  return false;
 }
 
 export function requireRole(...roles: string[]) {
@@ -111,11 +136,32 @@ export function requireRole(...roles: string[]) {
       res.status(401).json({ error: "Unauthorized" });
       return;
     }
+    if (req.user.rolePermissions?.all === true) {
+      next();
+      return;
+    }
     if (!req.user.roleName || !roles.includes(req.user.roleName)) {
       res.status(403).json({ error: `Forbidden: Requires one of roles: ${roles.join(", ")}` });
       return;
     }
     next();
+  };
+}
+
+export function requireRoleOrPermission(roles: string[], resource: string, action: string) {
+  return (req: Request, res: Response, next: NextFunction): void => {
+    if (!req.user) {
+      res.status(401).json({ error: "Unauthorized" });
+      return;
+    }
+    if (
+      (req.user.roleName && roles.includes(req.user.roleName)) ||
+      hasRolePermission(req.user.rolePermissions, resource, action)
+    ) {
+      next();
+      return;
+    }
+    res.status(403).json({ error: `Forbidden: Requires ${resource}.${action} permission` });
   };
 }
 

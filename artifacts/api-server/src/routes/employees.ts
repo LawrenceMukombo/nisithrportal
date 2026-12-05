@@ -492,7 +492,7 @@ router.post("/employees", authMiddleware, requireRole("admin", "hr_manager", "hr
     res.status(201).json(employee);
   } catch (error: any) {
     logger.error({ err: error }, "Failed to create employee record");
-    res.status(500).json({ error: error?.message || "Failed to create employee record" });
+    res.status(500).json({ error: "Failed to create employee record" });
   }
 });
 
@@ -589,7 +589,7 @@ router.get("/employees/:id", authMiddleware, async (req, res): Promise<void> => 
     res.json({ ...employee, supervisor });
   } catch (error: any) {
     logger.error({ err: error }, "Failed to fetch employee record");
-    res.status(500).json({ error: error?.message || "Failed to fetch employee record" });
+    res.status(500).json({ error: "Failed to fetch employee record" });
   }
 });
 
@@ -638,7 +638,7 @@ router.get("/employees/:id/history", authMiddleware, async (req, res): Promise<v
     res.json(history);
   } catch (error: any) {
     logger.error({ err: error }, "Failed to fetch employee history");
-    res.status(500).json({ error: error?.message || "Failed to fetch employee history" });
+    res.status(500).json({ error: "Failed to fetch employee history" });
   }
 });
 
@@ -782,7 +782,7 @@ async function handleUpdateEmployee(req: any, res: any): Promise<void> {
     res.json(updated);
   } catch (error: any) {
     logger.error({ err: error }, "Failed to update employee record");
-    res.status(500).json({ error: error?.message || "Failed to update employee record" });
+    res.status(500).json({ error: "Failed to update employee record" });
   }
 }
 

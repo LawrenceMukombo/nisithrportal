@@ -1,4 +1,5 @@
 import { Router, type IRouter } from "express";
+import crypto from "crypto";
 import { eq, and, desc, sql, gte, lte, or } from "drizzle-orm";
 import { db, attendanceRecordsTable, employeesTable, geofenceZonesTable, clockingDevicesTable, departmentsTable, positionsTable, agenciesTable } from "@workspace/db";
 import { authMiddleware, optionalAuth, requireRole, parseIntParam } from "../middlewares/auth";
@@ -267,7 +268,7 @@ router.post("/attendance/clock-in", authMiddleware, async (req, res): Promise<vo
     res.status(201).json(record);
   } catch (error: any) {
     logger.error({ err: error }, "Failed to clock in");
-    res.status(500).json({ error: "Failed to clock in", message: error?.message });
+    res.status(500).json({ error: "Failed to clock in" });
   }
 });
 
@@ -353,7 +354,7 @@ router.post("/attendance/clock-out", authMiddleware, async (req, res): Promise<v
     res.json(updated);
   } catch (error: any) {
     logger.error({ err: error }, "Failed to clock out");
-    res.status(500).json({ error: "Failed to clock out", message: error?.message });
+    res.status(500).json({ error: "Failed to clock out" });
   }
 });
 
@@ -601,15 +602,46 @@ router.post("/attendance/mobile-punch", authMiddleware, async (req, res): Promis
     });
   } catch (error: any) {
     logger.error({ err: error }, "Failed to process mobile punch");
-    res.status(500).json({ error: "Failed to process mobile punch", message: error?.message });
+    res.status(500).json({ error: "Failed to process mobile punch" });
   }
 });
 
-// GET /api/clocking/kiosk/token - Dynamic rotating TOTP token for office lobby kiosk
+const KIOSK_TOTP_SECRET = process.env.JWT_SECRET || process.env.SESSION_SECRET || "nisit-kiosk-totp-secret";
+
+function signKioskWindow(kioskId: string, windowNum: number): string {
+  const sig = crypto
+    .createHmac("sha256", KIOSK_TOTP_SECRET)
+    .update(`${kioskId}:${windowNum}`)
+    .digest("hex")
+    .slice(0, 16);
+  return `NISIT_TOTP_${kioskId}_${windowNum}_${sig}`;
+}
+
+function verifyKioskToken(token: string): boolean {
+  const parts = token.split("_");
+  if (parts.length < 5 || parts[0] !== "NISIT" || parts[1] !== "TOTP") return false;
+  const sig = parts[parts.length - 1];
+  const windowNum = parseInt(parts[parts.length - 2], 10);
+  const kioskId = parts.slice(2, -2).join("_");
+  if (!kioskId || isNaN(windowNum) || !sig) return false;
+
+  const currentWindow = Math.floor(Date.now() / 15000);
+  const validWindows = [currentWindow - 1, currentWindow, currentWindow + 1];
+  if (!validWindows.includes(windowNum)) return false;
+
+  const expected = signKioskWindow(kioskId, windowNum);
+  const a = Buffer.from(token);
+  const b = Buffer.from(expected);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+// GET /api/clocking/kiosk/token - HMAC-signed dynamic rotating TOTP token for office lobby kiosk
 router.get("/clocking/kiosk/token", async (req, res): Promise<void> => {
-  const kioskId = (req.query.kiosk_id as string) || "NISIT-HQ-KIOSK-01";
+  const authCtx = await authorizeStaffOrKiosk(req, res);
+  if (!authCtx) return;
+  const kioskId = String((req.query.kiosk_id as string) || "NISIT-HQ-KIOSK-01").replace(/[^A-Za-z0-9-]/g, "");
   const timestamp = Math.floor(Date.now() / 15000); // 15 second window
-  const token = `NISIT_TOTP_${kioskId}_${timestamp}`;
+  const token = signKioskWindow(kioskId, timestamp);
   res.json({
     kioskId,
     token,
@@ -617,10 +649,14 @@ router.get("/clocking/kiosk/token", async (req, res): Promise<void> => {
   });
 });
 
-// POST /api/clocking/kiosk/scan - Process staff scan at tablet kiosk
-router.post("/clocking/kiosk/scan", optionalAuth, async (req, res): Promise<void> => {
+// POST /api/clocking/kiosk/scan - Process staff scan at tablet kiosk (requires valid JWT or registered device key)
+router.post("/clocking/kiosk/scan", async (req, res): Promise<void> => {
   try {
-    const ownEmployeeId = await currentEmployeeId(req);
+    const authCtx = await authorizeStaffOrKiosk(req, res);
+    if (!authCtx) return;
+
+    const isVerifiedDevice = Boolean(authCtx.deviceName);
+    const ownEmployeeId = !isVerifiedDevice ? await currentEmployeeId(req) : null;
     let targetEmployeeId = ownEmployeeId;
     let targetEmployeeName = "";
 
@@ -630,17 +666,12 @@ router.post("/clocking/kiosk/scan", optionalAuth, async (req, res): Promise<void
       return;
     }
 
-    // Verify dynamic rolling TOTP token (15-second window with +/- 1 window tolerance for network jitter)
-    const currentWindow = Math.floor(Date.now() / 15000);
-    const validWindows = [currentWindow - 1, currentWindow, currentWindow + 1];
-    const isTokenValid = validWindows.some((w) => token.includes(`_${w}`));
-    if (!isTokenValid) {
-      res.status(400).json({ error: "Kiosk QR code has expired. Please scan the current terminal display." });
+    if (!verifyKioskToken(token)) {
+      res.status(400).json({ error: "Kiosk QR code is invalid or expired. Please scan the current terminal display." });
       return;
     }
 
-    const isPrivileged = req.user?.roleName && ["admin", "hr_manager", "hr_officer"].includes(req.user.roleName);
-    const isDeviceKeyAuth = Boolean(req.headers["x-device-key"]);
+    const isPrivileged = !isVerifiedDevice && req.user?.roleName && ["admin", "hr_manager", "hr_officer"].includes(req.user.roleName);
 
     if (req.body.employeeIdentifier || req.body.badgeNumber) {
       const identifier = String(req.body.employeeIdentifier || req.body.badgeNumber).trim();
@@ -659,7 +690,14 @@ router.post("/clocking/kiosk/scan", optionalAuth, async (req, res): Promise<void
         .limit(1);
 
       if (matched) {
-        if (!isPrivileged && !isDeviceKeyAuth && ownEmployeeId && matched.id !== ownEmployeeId) {
+        if (!isPrivileged && !isVerifiedDevice && matched.id !== ownEmployeeId) {
+          await writeAuditLog({
+            performedById: req.user?.userId ?? null,
+            performedByEmail: req.user?.email ?? null,
+            actionType: "employee_unauthorized_access",
+            outcome: "rejected",
+            details: { attemptedAction: "kiosk_scan", targetEmployeeId: matched.id },
+          });
           res.status(403).json({ error: "Forbidden: You are only permitted to clock in/out for your own employee account." });
           return;
         }
@@ -766,9 +804,12 @@ router.post("/clocking/kiosk/scan", optionalAuth, async (req, res): Promise<void
   }
 });
 
-// POST /api/clocking/staff-verify - Check if identifier belongs to registered staff and pull profile & punch state
-router.post("/clocking/staff-verify", optionalAuth, async (req, res): Promise<void> => {
+// POST /api/clocking/staff-verify - Verify staff identifier for authenticated staff or registered kiosk
+router.post("/clocking/staff-verify", async (req, res): Promise<void> => {
   try {
+    const authCtx = await authorizeStaffOrKiosk(req, res);
+    if (!authCtx) return;
+
     const identifier = String(req.body.identifier || req.body.employeeIdentifier || req.body.badgeNumber || "").trim();
     if (!identifier) {
       res.status(400).json({ error: "Staff identifier, badge number, card UID, or PIN is required." });
@@ -819,10 +860,29 @@ router.post("/clocking/staff-verify", optionalAuth, async (req, res): Promise<vo
       return;
     }
 
+    // Sanitize sensitive credentials before any response (active or inactive)
+    const safeStaff = {
+      id: matched.id,
+      name: matched.name,
+      employeeNumber: matched.employeeNumber,
+      departmentId: matched.departmentId,
+      departmentName: matched.departmentName,
+      positionTitle: matched.positionTitle,
+      photoUrl: matched.photoUrl,
+      status: matched.status,
+      liveAttendanceStatus: matched.liveAttendanceStatus,
+      lastClockInAt: matched.lastClockInAt,
+      lastClockOutAt: matched.lastClockOutAt,
+      biometricsEnrolled: matched.biometricsEnrolled,
+      attendancePin: matched.attendancePin ? "••••" : null,
+      hasPin: Boolean(matched.attendancePin),
+      hasRfid: Boolean(matched.rfidCardNumber),
+    };
+
     if (matched.status !== "active") {
       res.status(403).json({
         found: true,
-        staff: matched,
+        staff: safeStaff,
         error: `Staff account is ${matched.status}. Daily attendance logging is restricted to active personnel.`,
       });
       return;
@@ -843,14 +903,6 @@ router.post("/clocking/staff-verify", optionalAuth, async (req, res): Promise<vo
     const isClockedIn = Boolean(todayRecord?.clockIn && !todayRecord?.clockOut);
     const isCompleted = Boolean(todayRecord?.clockIn && todayRecord?.clockOut);
 
-    // Sanitize PIN before sending to client
-    const safeStaff = {
-      ...matched,
-      attendancePin: matched.attendancePin ? "••••" : null,
-      hasPin: Boolean(matched.attendancePin),
-      hasRfid: Boolean(matched.rfidCardNumber),
-    };
-
     res.json({
       found: true,
       staff: safeStaff,
@@ -866,7 +918,7 @@ router.post("/clocking/staff-verify", optionalAuth, async (req, res): Promise<vo
 });
 
 // POST /api/clocking/staff-enroll - Enroll or update officer RFID card, PIN, and biometric flags
-router.post("/clocking/staff-enroll", authMiddleware, requireRole("admin", "hr_officer"), async (req, res): Promise<void> => {
+router.post("/clocking/staff-enroll", authMiddleware, requireRole("admin", "hr_manager", "hr_officer"), async (req, res): Promise<void> => {
   try {
     const { employeeId, rfidCardNumber, attendancePin, biometricsEnrolled } = req.body;
     const numId = parseInt(String(employeeId), 10);

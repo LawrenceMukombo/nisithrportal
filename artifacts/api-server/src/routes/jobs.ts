@@ -206,7 +206,10 @@ router.delete("/jobs/:id", authMiddleware, requireRole("admin", "hr_officer"), a
     return;
   }
   if (!assertTenantAccess(res, existing.agencyId, getTenantAgencyId(req))) return;
-  await db.delete(jobsTable).where(eq(jobsTable.id, params.data.id));
+  await db
+    .update(jobsTable)
+    .set({ status: "closed", updatedAt: new Date() })
+    .where(eq(jobsTable.id, params.data.id));
   res.sendStatus(204);
 });
 

@@ -46,6 +46,7 @@ import { autoParseCvBackground } from "../lib/cvParser";
 import { sendStaleApplicationEmail } from "../lib/email";
 import { buildStaleAppUnsubscribeUrl } from "../lib/unsubscribeToken";
 import { ObjectStorageService } from "../lib/objectStorage";
+import { logger } from "../lib/logger";
 import { canAccessObjectForAgency, setObjectAclPolicy } from "../lib/objectAcl";
 import { writeAuditLog } from "../lib/audit";
 const router: IRouter = Router();
@@ -803,7 +804,7 @@ router.post("/applications", authMiddleware, async (req, res): Promise<void> => 
       });
     }
   } catch (err) {
-    console.error("[applications] New application HR notification failed:", err);
+    logger.error({ err }, "[applications] New application HR notification failed");
   }
 
   // Auto-parse CV in the background. Fire-and-forget: errors are swallowed.
@@ -1011,7 +1012,7 @@ async function applyBulkStatusUpdate(
       })
     );
   } catch (err) {
-    console.error("[applications] Bulk notification trigger failed:", err);
+    logger.error({ err }, "[applications] Bulk notification trigger failed");
   }
 
   return { ok: true, updated: changedApps.length, skipped };
@@ -1167,7 +1168,7 @@ router.patch("/applications/:id", authMiddleware, requireRole("applicant"), asyn
       });
     }
   } catch (err) {
-    console.error("[applications] Withdrawal HR notification failed:", err);
+    logger.error({ err }, "[applications] Withdrawal HR notification failed");
   }
 });
 
@@ -1334,7 +1335,7 @@ async function autoProvisionHiredEmployeeAndOnboarding(appId: number): Promise<v
       );
     }
   } catch (err) {
-    console.error("[applications] Failed to auto-provision employee & onboarding:", err);
+    logger.error({ err }, "[applications] Failed to auto-provision employee & onboarding");
   }
 }
 
@@ -1452,7 +1453,7 @@ router.patch("/applications/:id/status", authMiddleware, requireRole("admin", "h
       }
     } catch (err) {
       // Non-fatal — don't fail the status update if notification fails
-      console.error("[applications] Notification trigger failed:", err);
+      logger.error({ err }, "[applications] Notification trigger failed");
     }
   }
 

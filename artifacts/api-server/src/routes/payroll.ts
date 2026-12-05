@@ -1180,7 +1180,7 @@ router.post("/payroll/items/:id/email", authMiddleware, async (req: Request, res
         WHERE id = ${itemId}
       `).catch(() => {});
     }
-    res.status(500).json({ success: false, message: error?.message || "Failed to deliver payslip email" });
+    res.status(500).json({ success: false, message: "Failed to deliver payslip email" });
   }
 });
 
@@ -1411,7 +1411,7 @@ router.post("/payroll/periods/:id/distribute-payslips", authMiddleware, requireR
     });
   } catch (error: any) {
     logger.error({ err: error }, "Failed batch payslip distribution");
-    res.status(500).json({ success: false, message: error?.message || "Batch distribution failed" });
+    res.status(500).json({ success: false, message: "Batch distribution failed" });
   }
 });
 
@@ -2452,7 +2452,7 @@ router.get("/payroll/period-statement", authMiddleware, async (req: Request, res
     });
   } catch (error: any) {
     logger.error({ err: error }, "Failed to generate comprehensive employee period statement");
-    res.status(500).json({ success: false, message: "Failed to generate period statement", error: error.message });
+    res.status(500).json({ success: false, message: "Failed to generate period statement" });
   }
 });
 

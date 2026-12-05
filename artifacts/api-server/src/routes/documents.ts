@@ -453,7 +453,7 @@ router.post("/hr-letters/:id/sign", authMiddleware, async (req, res): Promise<vo
       data: updated,
     });
   } catch (error: any) {
-    res.status(500).json({ error: error?.message || "Failed to sign letter" });
+    res.status(500).json({ error: "Failed to sign letter" });
   }
 });
 

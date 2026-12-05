@@ -16,6 +16,7 @@ import { ObjectStorageService, ObjectNotFoundError } from "../lib/objectStorage"
 import { setObjectAclPolicy } from "../lib/objectAcl";
 import { writeAuditLog } from "../lib/audit";
 import { createApproval } from "./workflows";
+import { logger } from "../lib/logger";
 
 const router: IRouter = Router();
 
@@ -62,7 +63,7 @@ async function applyContractDocumentAcl(documentUrl: string | null | undefined, 
     await setObjectAclPolicy(objectFile, { owner: String(agencyId), visibility: "private" });
   } catch (err) {
     if (!(err instanceof ObjectNotFoundError)) {
-      console.warn(`[contracts] Failed to apply ACL to document ${documentUrl}:`, err);
+      logger.warn({ err, documentUrl }, "[contracts] Failed to apply ACL to document");
     }
   }
 }
@@ -123,7 +124,7 @@ export async function triggerContractExpiryNotifications(agencyId: number | null
       );
     }
   } catch (err) {
-    console.error("[contracts] Contract expiry notification check failed:", err);
+    logger.error({ err }, "[contracts] Contract expiry notification check failed");
   }
 }
 

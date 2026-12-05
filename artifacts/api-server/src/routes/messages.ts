@@ -262,7 +262,7 @@ router.post("/messages/conversations", authMiddleware, async (req: Request, res:
     res.status(201).json({ id: conv.id, isExisting: false });
   } catch (error: any) {
     logger.error({ err: error }, "Failed to create conversation");
-    res.status(500).json({ error: error?.message || "Failed to create conversation" });
+    res.status(500).json({ error: "Failed to create conversation" });
   }
 });
 

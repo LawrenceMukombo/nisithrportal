@@ -238,8 +238,11 @@ router.delete("/integration-config/:id", authMiddleware, requireRole("admin"), a
     if (!canAccessConfig(getTenantAgencyId(req), existing.agencyId)) {
       res.status(403).json({ error: "Forbidden" }); return;
     }
-    await db.delete(integrationConfigsTable).where(eq(integrationConfigsTable.id, id));
-    res.json({ success: true });
+    await db
+      .update(integrationConfigsTable)
+      .set({ enabled: false, updatedAt: new Date() })
+      .where(eq(integrationConfigsTable.id, id));
+    res.json({ success: true, message: "Integration disabled and archived" });
   } catch (err) {
     logger.error(err, "Failed to delete integration config");
     res.status(500).json({ error: "Failed to delete integration config" });

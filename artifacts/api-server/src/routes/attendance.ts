@@ -800,7 +800,7 @@ router.post("/clocking/kiosk/scan", async (req, res): Promise<void> => {
     }
   } catch (error: any) {
     logger.error({ err: error }, "Failed to process kiosk scan");
-    res.status(500).json({ error: "Failed to process kiosk scan", message: error?.message });
+    res.status(500).json({ error: "Failed to process kiosk scan" });
   }
 });
 
@@ -1387,7 +1387,7 @@ router.patch(
       });
     } catch (error: any) {
       logger.error({ err: error }, "Failed to update overtime status");
-      res.status(500).json({ error: "Failed to update overtime status", message: error?.message });
+      res.status(500).json({ error: "Failed to update overtime status" });
     }
   }
 );
@@ -1432,7 +1432,7 @@ router.patch(
       res.json(updated);
     } catch (error: any) {
       logger.error({ err: error }, "Failed to update attendance record");
-      res.status(500).json({ error: "Failed to update attendance record", message: error?.message });
+      res.status(500).json({ error: "Failed to update attendance record" });
     }
   }
 );
@@ -1445,8 +1445,11 @@ router.delete(
   async (req, res): Promise<void> => {
     try {
       const recordId = parseIntParam(req.params.id);
-      await db.delete(attendanceRecordsTable).where(eq(attendanceRecordsTable.id, recordId));
-      res.json({ success: true, message: "Attendance record deleted." });
+      await db
+        .update(attendanceRecordsTable)
+        .set({ status: "voided", updatedAt: new Date() })
+        .where(eq(attendanceRecordsTable.id, recordId));
+      res.json({ success: true, message: "Attendance record archived (voided)." });
     } catch (error: any) {
       logger.error({ err: error }, "Failed to delete attendance record");
       res.status(500).json({ error: "Failed to delete attendance record" });

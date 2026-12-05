@@ -49,7 +49,7 @@ function getLogoBuffer(): Buffer | null {
     _logoBuffer = Buffer.from(b64, "base64");
     return _logoBuffer;
   } catch (err) {
-    console.warn("[pdf] NISIT logo could not be decoded — documents will be generated without logo branding:", err);
+    logger.warn({ err }, "[pdf] NISIT logo could not be decoded — documents will be generated without logo branding");
     return null;
   }
 }
@@ -70,7 +70,7 @@ function drawLetterhead(doc: PDFKit.PDFDocument, agencyName: string) {
     try {
       doc.image(logo, margins, 14, { height: 60, fit: [80, 60] });
     } catch (err) {
-      console.warn("[pdf] Failed to render NISIT logo in PDF letterhead — document will be generated without logo:", err);
+      logger.warn({ err }, "[pdf] Failed to render NISIT logo in PDF letterhead — document will be generated without logo");
     }
   }
 

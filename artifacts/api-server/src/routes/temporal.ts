@@ -208,7 +208,7 @@ router.get("/temporal/as-of", authMiddleware, async (req: Request, res: Response
     });
   } catch (err: any) {
     logger.error({ err }, "Failed to reconstruct entity as-of point in time");
-    res.status(500).json({ success: false, message: "Point-in-time query failed", error: err.message });
+    res.status(500).json({ success: false, message: "Point-in-time query failed" });
   }
 });
 
@@ -256,7 +256,7 @@ router.get("/temporal/compare", authMiddleware, async (req: Request, res: Respon
     });
   } catch (err: any) {
     logger.error({ err }, "Failed to execute temporal comparison");
-    res.status(500).json({ success: false, message: "Temporal comparison failed", error: err.message });
+    res.status(500).json({ success: false, message: "Temporal comparison failed" });
   }
 });
 
@@ -318,7 +318,7 @@ router.get("/temporal/entity-versions", authMiddleware, async (req: Request, res
     });
   } catch (err: any) {
     logger.error({ err }, "Failed to fetch entity versions");
-    res.status(500).json({ success: false, message: "Failed to fetch entity versions", error: err.message });
+    res.status(500).json({ success: false, message: "Failed to fetch entity versions" });
   }
 });
 
@@ -386,7 +386,7 @@ router.get("/temporal/organization-as-of", authMiddleware, requireRole("admin", 
     });
   } catch (err: any) {
     logger.error({ err }, "Failed to reconstruct organization as-of date");
-    res.status(500).json({ success: false, message: "Organization point-in-time query failed", error: err.message });
+    res.status(500).json({ success: false, message: "Organization point-in-time query failed" });
   }
 });
 
@@ -441,7 +441,7 @@ router.post("/temporal/record", authMiddleware, requireRole("admin", "hr_officer
     });
   } catch (err: any) {
     logger.error({ err }, "Failed to record manual temporal transaction");
-    res.status(500).json({ success: false, message: "Failed to record transaction", error: err.message });
+    res.status(500).json({ success: false, message: "Failed to record transaction" });
   }
 });
 
@@ -513,7 +513,7 @@ router.get("/temporal/certificate", authMiddleware, async (req: Request, res: Re
     });
   } catch (err: any) {
     logger.error({ err }, "Failed to generate certified statement of record");
-    res.status(500).json({ success: false, message: "Certificate generation failed", error: err.message });
+    res.status(500).json({ success: false, message: "Certificate generation failed" });
   }
 });
 

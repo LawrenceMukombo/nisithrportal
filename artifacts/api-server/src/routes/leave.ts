@@ -20,6 +20,7 @@ import { createApproval } from "./workflows";
 import { canManageEmployee, currentEmployeeId, hasSensitiveReadAccess } from "../lib/employee-access";
 import { getTenantAgencyId } from "../middlewares/tenant";
 import { writeAuditLog } from "../lib/audit";
+import { logger } from "../lib/logger";
 
 const router: IRouter = Router();
 
@@ -119,7 +120,7 @@ async function syncLeaveToAttendance(
       current.setUTCDate(current.getUTCDate() + 1);
     }
   } catch (err) {
-    console.warn("[leave] Failed to sync leave to attendance records:", err);
+    logger.warn({ err }, "[leave] Failed to sync leave to attendance records");
   }
 }
 
